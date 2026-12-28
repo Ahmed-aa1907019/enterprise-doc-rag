@@ -1,0 +1,101 @@
+"""PDF ingestion endpoint accepting multipart uploads with security and performance guards."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Annotated
+
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
+
+from rag_assistant.config import Settings
+from rag_assistant.ingestion.base import DocumentParseError
+from rag_assistant.schemas.documents import UploadResponse
+from rag_assistant.services.ingestion import (
+    IngestionService,
+    IngestionValidationError,
+    sanitize_filename,
+    validate_pdf_mime_type,
+    validate_pdf_payload,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["ingestion"])
+
+_UPLOAD_READ_CHUNK_BYTES = 1024 * 1024  # 1 MiB streaming chunks
+
+
+async def _read_bounded_upload(
+    file: UploadFile, max_upload_bytes: int, max_upload_mb: int
+) -> bytes:
+    """Stream-read an uploaded file while strictly enforcing `max_upload_bytes`."""
+    chunks: list[bytes] = []
+    total_bytes = 0
+
+    while chunk := await file.read(_UPLOAD_READ_CHUNK_BYTES):
+        total_bytes += len(chunk)
+        if total_bytes > max_upload_bytes:
+            raise IngestionValidationError(
+                f"Uploaded file exceeds the maximum allowed size of {max_upload_mb} MB.",
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            )
+        chunks.append(chunk)
+
+    return b"".join(chunks)
+
+
+@router.post(
+    "/ingest",
+    response_model=UploadResponse,
+    summary="Ingest and index a bilingual PDF document",
+)
+async def ingest_document(
+    request: Request,
+    file: Annotated[UploadFile, File(...)],
+) -> UploadResponse:
+    """Validate, parse, chunk, embed, and persist an uploaded PDF into ChromaDB."""
+    settings: Settings = request.app.state.settings
+    ingestion_service: IngestionService = request.app.state.ingestion_service
+    safe_filename = sanitize_filename(file.filename)
+
+    try:
+        validate_pdf_mime_type(file.content_type)
+        file_bytes = await _read_bounded_upload(
+            file,
+            max_upload_bytes=settings.max_upload_bytes,
+            max_upload_mb=settings.max_upload_mb,
+        )
+        validate_pdf_payload(
+            file_bytes,
+            max_upload_bytes=settings.max_upload_bytes,
+            max_upload_mb=settings.max_upload_mb,
+        )
+
+        # Offload CPU-bound PyMuPDF parsing, chunking, embedding, and DB I/O off the event loop.
+        return await asyncio.to_thread(
+            ingestion_service.ingest_pdf,
+            file_bytes,
+            safe_filename,
+            content_type=file.content_type,
+        )
+    except IngestionValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+    except DocumentParseError as exc:
+        detail = (
+            "Uploaded PDF is password-protected and cannot be indexed."
+            if "password-protected" in str(exc).lower()
+            else "Uploaded PDF could not be parsed."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=detail,
+        ) from None
+    except Exception:
+        logger.exception("Unexpected error while ingesting uploaded PDF '%s'.", safe_filename)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An internal error occurred while ingesting the document.",
+        ) from None
+    finally:
+        await file.close()

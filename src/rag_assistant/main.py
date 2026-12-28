@@ -10,19 +10,38 @@ from fastapi import FastAPI
 
 from rag_assistant import __version__
 from rag_assistant.api.routes.health import router as health_router
+from rag_assistant.api.routes.ingest import router as ingest_router
 from rag_assistant.config import Settings, get_settings
 from rag_assistant.logging_config import configure_logging
+from rag_assistant.services.embeddings import BaseEmbeddingService, MultilingualEmbeddingService
+from rag_assistant.services.ingestion import IngestionService
+from rag_assistant.services.vector_store import ChromaVectorStore
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    embedding_service: BaseEmbeddingService | None = None,
+    vector_store: ChromaVectorStore | None = None,
+    ingestion_service: IngestionService | None = None,
+) -> FastAPI:
     """Construct and configure a FastAPI application instance.
 
-    Accepting an optional `settings` object makes the app trivial to configure
-    with isolated temporary directories and test doubles during pytest runs.
+    Accepting optional `settings` and service dependencies makes the app trivial
+    to configure with isolated temporary directories and test doubles during pytest runs.
     """
     active_settings = settings or get_settings()
+    active_embedding_service = embedding_service or MultilingualEmbeddingService.from_settings(
+        active_settings
+    )
+    active_vector_store = vector_store or ChromaVectorStore.from_settings(active_settings)
+    active_ingestion_service = ingestion_service or IngestionService.from_settings(
+        active_settings,
+        embedding_service=active_embedding_service,
+        vector_store=active_vector_store,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -38,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             active_settings.has_gemini_api_key,
         )
         yield
+        active_vector_store.close()
         logger.info("Shutting down %s", active_settings.app_name)
 
     app = FastAPI(
@@ -47,7 +67,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = active_settings
+    app.state.embedding_service = active_embedding_service
+    app.state.vector_store = active_vector_store
+    app.state.ingestion_service = active_ingestion_service
     app.include_router(health_router, prefix="/api/v1")
+    app.include_router(ingest_router, prefix="/api/v1")
 
     return app
 
