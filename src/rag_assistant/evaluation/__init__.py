@@ -1,0 +1,75 @@
+"""Bilingual (Arabic/English) RAG evaluation metrics, dataset loader, and benchmark runner."""
+
+from rag_assistant.evaluation.dataset import EvalDatasetError, load_eval_corpus, load_eval_dataset
+from rag_assistant.evaluation.metrics import (
+    SourcePageKey,
+    aggregate_slice_metrics,
+    check_citation_grounding,
+    compute_hit_rate_at_k,
+    compute_mrr,
+    compute_recall_at_k,
+    evaluate_abstention,
+    expected_source_pages,
+    is_abstention_response,
+    retrieved_source_pages,
+)
+from rag_assistant.evaluation.offline_models import (
+    OfflineBilingualEmbeddingService,
+    OfflineGroundedLLMClient,
+)
+from rag_assistant.evaluation.runner import (
+    format_markdown_report,
+    run_evaluation,
+    write_json_report,
+)
+from rag_assistant.evaluation.schemas import (
+    EVAL_SLICES,
+    AbstentionResult,
+    CitationGroundingResult,
+    EvalCorpusDocument,
+    EvalDataset,
+    EvalMode,
+    EvalQuery,
+    EvalReport,
+    EvalSlice,
+    ExpectedSource,
+    QueryEvalResult,
+    RetrievedSourceRef,
+    RunConfigMetadata,
+    SliceMetrics,
+)
+
+__all__ = [
+    "EVAL_SLICES",
+    "AbstentionResult",
+    "CitationGroundingResult",
+    "EvalCorpusDocument",
+    "EvalDataset",
+    "EvalDatasetError",
+    "EvalMode",
+    "EvalQuery",
+    "EvalReport",
+    "EvalSlice",
+    "ExpectedSource",
+    "OfflineBilingualEmbeddingService",
+    "OfflineGroundedLLMClient",
+    "QueryEvalResult",
+    "RetrievedSourceRef",
+    "RunConfigMetadata",
+    "SliceMetrics",
+    "SourcePageKey",
+    "aggregate_slice_metrics",
+    "check_citation_grounding",
+    "compute_hit_rate_at_k",
+    "compute_mrr",
+    "compute_recall_at_k",
+    "evaluate_abstention",
+    "expected_source_pages",
+    "format_markdown_report",
+    "is_abstention_response",
+    "load_eval_corpus",
+    "load_eval_dataset",
+    "retrieved_source_pages",
+    "run_evaluation",
+    "write_json_report",
+]

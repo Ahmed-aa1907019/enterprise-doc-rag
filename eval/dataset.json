@@ -1,0 +1,247 @@
+{
+  "version": "1.0.0",
+  "description": "Synthetic, non-sensitive bilingual (Arabic/English) evaluation dataset for measuring retrieval precision, cross-lingual parity, citation grounding, and safe abstention.",
+  "corpus_dir": "corpus",
+  "documents": [
+    {
+      "filename": "hr_remote_work_ar.pdf",
+      "language": "ar",
+      "page_count": 2,
+      "description": "Synthetic Arabic HR handbook covering remote work (Article 15, page 1) and annual/emergency leave (Article 22, page 2)."
+    },
+    {
+      "filename": "security_access_en.pdf",
+      "language": "en",
+      "page_count": 2,
+      "description": "Synthetic English IT security handbook covering MFA and password rotation (Section 4.1, page 1) and VPN / SOC incident response SLA (Section 4.2, page 2)."
+    },
+    {
+      "filename": "procurement_compliance_bilingual.pdf",
+      "language": "mixed",
+      "page_count": 2,
+      "description": "Synthetic bilingual compliance handbook covering English procurement thresholds and audit retention (Section 7.1, page 1) and Arabic data classification tiers (Section 7.2, page 2)."
+    }
+  ],
+  "queries": [
+    {
+      "id": "ar_01",
+      "slice": "arabic",
+      "query": "مَا هِيَ المَادَّةُ ١٥ حَوْلَ العَمَلِ مِنَ المَنْزِلِ؟",
+      "query_language": "ar",
+      "target_language": "ar",
+      "expected_sources": [
+        {
+          "filename": "hr_remote_work_ar.pdf",
+          "pages": [1]
+        }
+      ],
+      "expect_abstention": false,
+      "notes": "Arabic query with diacritics and Arabic-Indic numerals targeting Arabic remote work policy."
+    },
+    {
+      "id": "ar_02",
+      "slice": "arabic",
+      "query": "كَمْ عَدَدُ أَيَّامِ الإِجَازَةِ السَّنَوِيَّةِ المَدْفُوعَةِ؟",
+      "query_language": "ar",
+      "target_language": "ar",
+      "expected_sources": [
+        {
+          "filename": "hr_remote_work_ar.pdf",
+          "pages": [2]
+        }
+      ],
+      "expect_abstention": false,
+      "notes": "Arabic query with tashkeel targeting Arabic annual leave entitlement."
+    },
+    {
+      "id": "ar_03",
+      "slice": "arabic",
+      "query": "متى يجب تقديم طلب الإجازة السنوية وما عدد أيام الإجازة الطارئة؟",
+      "query_language": "ar",
+      "target_language": "ar",
+      "expected_sources": [
+        {
+          "filename": "hr_remote_work_ar.pdf",
+          "pages": [2]
+        }
+      ],
+      "expect_abstention": false,
+      "notes": "Unvocalized Arabic query targeting annual leave notice period and emergency leave days."
+    },
+    {
+      "id": "ar_04",
+      "slice": "arabic",
+      "query": "مَا هِيَ فِئَاتُ تَصْنِيفِ البَيَانَاتِ وَقَوَاعِدُ المَلَفَّاتِ السِّرِّيَّةِ؟",
+      "query_language": "ar",
+      "target_language": "ar",
+      "expected_sources": [
+        {
+          "filename": "procurement_compliance_bilingual.pdf",
+          "pages": [2]
+        }
+      ],
+      "expect_abstention": false,
+      "notes": "Arabic query targeting Arabic page of bilingual compliance PDF."
+    },
+    {
+      "id": "en_01",
+      "slice": "english",
+      "query": "Is multi-factor authentication (MFA) mandatory and how often must admin passwords rotate?",
+      "query_language": "en",
+      "target_language": "en",
+      "expected_sources": [
+        {
+          "filename": "security_access_en.pdf",
+          "pages": [1]
+        }
+      ],
+      "expect_abstention": false,
+      "notes": "English query targeting English MFA and password rotation policy."
+    },
+    {
+      "id": "en_02",
+      "slice": "english",
+      "query": "How quickly must suspected phishing or security incidents be reported to the SOC?",
+      "query_language": "en",
+      "target_language": "en",
+      "expected_sources": [
+        {
+          "filename": "security_access_en.pdf",
+          "pages": [2]
+        }
+      ],
+      "expect_abstention": false,
+      "notes": "English query targeting VPN and SOC incident response SLA."
+    },
+    {
+      "id": "en_03",
+      "slice": "english",
+      "query": "What approval is required for vendor purchases between $5,000 and $25,000?",
+      "query_language": "en",
+      "target_language": "en",
+      "expected_sources": [
+        {
+          "filename": "procurement_compliance_bilingual.pdf",
+          "pages": [1]
+        }
+      ],
+      "expect_abstention": false,
+      "notes": "English query targeting English page of bilingual procurement policy."
+    },
+    {
+      "id": "en_04",
+      "slice": "english",
+      "query": "How many years must signed procurement contracts and invoices be retained for audit?",
+      "query_language": "en",
+      "target_language": "en",
+      "expected_sources": [
+        {
+          "filename": "procurement_compliance_bilingual.pdf",
+          "pages": [1]
+        }
+      ],
+      "expect_abstention": false,
+      "notes": "English query targeting procurement audit retention period."
+    },
+    {
+      "id": "xling_01",
+      "slice": "cross_lingual",
+      "query": "هل المصادقة متعددة العوامل إلزامية وكم مرة يجب تغيير كلمة المرور للمسؤولين؟",
+      "query_language": "ar",
+      "target_language": "en",
+      "expected_sources": [
+        {
+          "filename": "security_access_en.pdf",
+          "pages": [1]
+        }
+      ],
+      "expect_abstention": false,
+      "notes": "Cross-lingual Arabic query targeting English MFA and password rotation policy."
+    },
+    {
+      "id": "xling_02",
+      "slice": "cross_lingual",
+      "query": "كم سنة يجب الاحتفاظ بعقود المشتريات والفواتير في أرشيف التدقيق؟",
+      "query_language": "ar",
+      "target_language": "en",
+      "expected_sources": [
+        {
+          "filename": "procurement_compliance_bilingual.pdf",
+          "pages": [1]
+        }
+      ],
+      "expect_abstention": false,
+      "notes": "Cross-lingual Arabic query targeting English procurement audit retention policy."
+    },
+    {
+      "id": "xling_03",
+      "slice": "cross_lingual",
+      "query": "How many days per week can permanent employees work remotely under Article 15?",
+      "query_language": "en",
+      "target_language": "ar",
+      "expected_sources": [
+        {
+          "filename": "hr_remote_work_ar.pdf",
+          "pages": [1]
+        }
+      ],
+      "expect_abstention": false,
+      "notes": "Cross-lingual English query targeting Arabic remote work policy."
+    },
+    {
+      "id": "xling_04",
+      "slice": "cross_lingual",
+      "query": "What are the three data classification confidentiality tiers and encryption rules?",
+      "query_language": "en",
+      "target_language": "ar",
+      "expected_sources": [
+        {
+          "filename": "procurement_compliance_bilingual.pdf",
+          "pages": [2]
+        }
+      ],
+      "expect_abstention": false,
+      "notes": "Cross-lingual English query targeting Arabic data classification section."
+    },
+    {
+      "id": "unans_01",
+      "slice": "unanswerable",
+      "query": "ما هي قائمة الغداء في كافتيريا الشركة يوم الخميس؟",
+      "query_language": "ar",
+      "target_language": "none",
+      "expected_sources": [],
+      "expect_abstention": true,
+      "notes": "Out-of-corpus Arabic query to verify safe Arabic abstention."
+    },
+    {
+      "id": "unans_02",
+      "slice": "unanswerable",
+      "query": "ما هو سعر سهم الشركة الحالي وتوقعات الأرباح للربع القادم؟",
+      "query_language": "ar",
+      "target_language": "none",
+      "expected_sources": [],
+      "expect_abstention": true,
+      "notes": "Out-of-corpus Arabic financial query to verify safe abstention."
+    },
+    {
+      "id": "unans_03",
+      "slice": "unanswerable",
+      "query": "What is the company shuttle bus timetable from the downtown station?",
+      "query_language": "en",
+      "target_language": "none",
+      "expected_sources": [],
+      "expect_abstention": true,
+      "notes": "Out-of-corpus English query to verify safe English abstention."
+    },
+    {
+      "id": "unans_04",
+      "slice": "unanswerable",
+      "query": "Does the corporate benefit plan reimburse veterinary pet insurance claims?",
+      "query_language": "en",
+      "target_language": "none",
+      "expected_sources": [],
+      "expect_abstention": true,
+      "notes": "Out-of-corpus English benefits query to verify safe abstention."
+    }
+  ]
+}
