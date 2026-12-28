@@ -14,8 +14,10 @@ def test_dockerfile_defines_non_root_user_healthcheck_and_layer_caching() -> Non
     """Dockerfile must use slim Python, cached deps, non-root USER, and HEALTHCHECK."""
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
 
-    # Slim Python base image matching pyproject.toml (>=3.11)
+    # Slim Python base image matching pyproject.toml (>=3.11) and explicit UTF-8 runtime locale
     assert re.search(r"^FROM\s+python:3\.\d+-slim\b", dockerfile, flags=re.MULTILINE)
+    assert "PYTHONUTF8=1" in dockerfile
+    assert "LANG=C.UTF-8" in dockerfile
 
     # Layer caching: dependency metadata copied and installed before application source
     pyproject_copy_idx = dockerfile.index("COPY pyproject.toml")

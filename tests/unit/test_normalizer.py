@@ -6,6 +6,7 @@ from rag_assistant.ingestion.normalizer import (
     detect_language,
     normalize_display_text,
     normalize_search_text,
+    unmapped_glyph_stats,
 )
 
 
@@ -47,3 +48,35 @@ def test_detect_language_handles_ar_en_mixed_and_unknown() -> None:
     assert detect_language("سياسة SLA لخدمات Cloud API للمؤسسات") == "mixed"
     assert detect_language("12345 — 2026") == "unknown"
     assert detect_language("   ") == "unknown"
+
+
+def test_normalize_repairs_arabic_shadda_ligature_spaces_and_latin_ligatures() -> None:
+    """NFKC shadda presentation forms must not split Arabic words; Latin/Arabic ligatures expand."""
+    # "\uFC60" is Arabic Ligature Shadda with Fatha (emitted by Arial/Tahoma PDFs);
+    # raw NFKC expands it to " \u064E\u0651", which previously broke "المَادَّةُ" into "المَاد َّةُ".
+    raw = "المَاد\ufc60ةُ الس\ufc60نَوِي\ufc60ةُ \ufefb \ufb01le \ufb02ow \u061c"
+    display = normalize_display_text(raw)
+    search = normalize_search_text(raw)
+
+    assert "المَادَّةُ" in display
+    assert "السَّنَوِيَّةُ" in display
+    assert "الماد ة" not in search
+    assert "الس نوي ة" not in search
+    assert search == "المادة السنوية لا file flow"
+    assert "\u061c" not in display
+
+
+def test_normalize_search_folds_farsi_kaf_and_yeh_variants() -> None:
+    """Farsi/Urdu Kaf and Yeh glyphs from cross-platform fonts should match standard Arabic."""
+    assert normalize_search_text("کتاب فارسی") == "كتاب فارسي"
+
+
+def test_unmapped_glyph_stats_and_cleanup_for_broken_tounicode_maps() -> None:
+    """Replacement chars (U+FFFD) and PUA glyphs (U+E000-U+F8FF) are measured and stripped."""
+    garbled = "\ufffd\ufffd\ufffd\ue001\uf0b7 ok"
+    count, ratio = unmapped_glyph_stats(garbled)
+
+    assert count == 5
+    assert ratio > 0.70
+    assert normalize_display_text(garbled) == "ok"
+    assert unmapped_glyph_stats("clean text") == (0, 0.0)

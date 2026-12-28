@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
@@ -106,3 +107,46 @@ def test_parser_rejects_non_pdf_bytes() -> None:
 
     with pytest.raises(DocumentParseError, match="not a valid PDF"):
         parser.parse(b"", filename="empty.pdf")
+
+
+def test_parser_detects_broken_tounicode_glyphs_and_supports_ocr_recovery(
+    pdf_factory: Callable[[list[str]], bytes],
+) -> None:
+    """Pages with high U+FFFD/PUA ratios must warn without OCR and invoke OCR when configured."""
+    garbled_page = ("\ufffd" * 15) + ("\ue010" * 15) + " valid policy fragment"
+    pdf_bytes = pdf_factory(
+        [
+            "Normal English policy page with clean embedded font text.",
+            garbled_page,
+        ]
+    )
+
+    parser_no_ocr = PyMuPDFParser(min_chars_per_page=10)
+    parsed = parser_no_ocr.parse(pdf_bytes, filename="broken_cmap.pdf")
+
+    assert any("ToUnicode" in w and "2" in w for w in parsed.warnings)
+    assert "\ufffd" not in parsed.pages[1].display_text
+    assert "\ue010" not in parsed.pages[1].display_text
+
+    fake_ocr = FakeOCRAdapter(
+        {2: "المادة ١٥: نص مسترجع عبر OCR من صفحة ذات خط غير قابل للاستخراج."}
+    )
+    parser_with_ocr = PyMuPDFParser(min_chars_per_page=10, ocr_adapter=fake_ocr)
+    recovered = parser_with_ocr.parse(pdf_bytes, filename="broken_cmap.pdf")
+
+    assert fake_ocr.called_pages == [2]
+    assert recovered.pages[1].used_ocr is True
+    assert recovered.warnings == []
+    assert "المادة ١٥" in recovered.pages[1].display_text
+
+
+def test_parser_extracts_eval_arabic_corpus_without_split_shadda_words() -> None:
+    """Real embedded-font Arabic corpus PDF must not split shadda words after NFKC."""
+    corpus_pdf = Path(__file__).resolve().parents[2] / "eval" / "corpus" / "hr_remote_work_ar.pdf"
+    parsed = PyMuPDFParser().parse(corpus_pdf.read_bytes(), filename=corpus_pdf.name)
+
+    assert "المَادَّةُ" in parsed.pages[0].display_text
+    assert "المادة 15" in parsed.pages[0].search_text
+    assert "الماد ة" not in parsed.pages[0].search_text
+    assert "السَّنَوِيَّةُ" in parsed.pages[1].display_text
+    assert "السنوية" in parsed.pages[1].search_text

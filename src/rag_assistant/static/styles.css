@@ -30,8 +30,10 @@
   --radius-lg: 14px;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
   --shadow-md: 0 4px 16px rgba(15, 23, 42, 0.06);
-  --font-sans: "Segoe UI", Tahoma, "Noto Sans Arabic", system-ui, -apple-system, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "SF Pro Text",
+    "Noto Sans Arabic", "Noto Naskh Arabic", "Geeza Pro", "DejaVu Sans", Tahoma, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "DejaVu Sans Mono", monospace;
 }
 
 *,
@@ -80,6 +82,12 @@ body {
   font-size: 1.35rem;
   font-weight: 700;
   letter-spacing: -0.01em;
+}
+
+/* Prevent negative letter-spacing from disconnecting cursive Arabic glyphs. */
+[dir="rtl"] .brand h1,
+:lang(ar) {
+  letter-spacing: normal;
 }
 
 .subtitle {

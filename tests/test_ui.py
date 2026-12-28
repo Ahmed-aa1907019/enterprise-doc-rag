@@ -87,11 +87,16 @@ def test_static_css_and_js_assets_are_served(tmp_path: Path) -> None:
 
     assert css_res.status_code == 200
     assert "text/css" in css_res.headers["content-type"]
+    assert "charset=utf-8" in css_res.headers["content-type"].lower()
     assert "margin-inline" in css_res.text
     assert "border-inline-start" in css_res.text
+    assert "--font-sans: system-ui, -apple-system" in css_res.text
+    assert '"Noto Sans Arabic"' in css_res.text
+    assert "letter-spacing: normal;" in css_res.text
 
     assert js_res.status_code == 200
     assert "javascript" in js_res.headers["content-type"]
+    assert "charset=utf-8" in js_res.headers["content-type"].lower()
     assert "/api/v1/ingest" in js_res.text
     assert "/api/v1/query" in js_res.text
     assert "document.documentElement.dir" in js_res.text
