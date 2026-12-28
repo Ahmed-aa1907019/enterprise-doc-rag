@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Bilingual RAG Document Assistant</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="container header-inner">
+        <div class="brand">
+          <h1 id="app-title" data-i18n="appTitle">Bilingual RAG Document Assistant</h1>
+          <p id="app-subtitle" class="subtitle" data-i18n="appSubtitle">
+            Grounded Arabic &amp; English Q&amp;A with verifiable page-level citations
+          </p>
+        </div>
+
+        <div class="header-controls">
+          <div
+            id="service-status"
+            class="status-pill status-pill--neutral"
+            role="status"
+            aria-live="polite"
+          >
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="service-status-text" data-i18n="statusChecking">Checking service…</span>
+          </div>
+
+          <div class="lang-toggle" role="group" aria-label="Interface language">
+            <button
+              type="button"
+              id="lang-en-btn"
+              class="lang-btn is-active"
+              data-lang="en"
+              aria-pressed="true"
+            >
+              English (LTR)
+            </button>
+            <button
+              type="button"
+              id="lang-ar-btn"
+              class="lang-btn"
+              data-lang="ar"
+              aria-pressed="false"
+            >
+              العربية (RTL)
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="container workspace-grid">
+      <!-- Document Ingestion Panel -->
+      <section class="card panel-ingest" aria-labelledby="ingest-heading">
+        <div class="card-header">
+          <h2 id="ingest-heading" data-i18n="ingestHeading">Document Ingestion</h2>
+          <p class="card-description" data-i18n="ingestDescription">
+            Upload an Arabic, English, or bilingual PDF to index it for citation-grounded search.
+          </p>
+        </div>
+
+        <form id="ingest-form" class="stack" novalidate>
+          <div class="field">
+            <label for="pdf-file-input" class="field-label" data-i18n="pdfLabel">
+              Select PDF Document
+            </label>
+            <div class="file-dropzone" id="file-dropzone">
+              <input
+                type="file"
+                id="pdf-file-input"
+                name="file"
+                accept=".pdf,application/pdf"
+                class="file-input"
+              />
+              <p id="file-selected-name" class="file-meta" dir="auto" data-i18n="noFileSelected">
+                No PDF file selected
+              </p>
+              <p class="file-hint" data-i18n="pdfHint">PDF files only (.pdf)</p>
+            </div>
+          </div>
+
+          <button type="submit" id="ingest-submit-btn" class="btn btn-primary">
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <span id="ingest-btn-label" data-i18n="ingestBtn">Upload &amp; Index PDF</span>
+          </button>
+        </form>
+
+        <div
+          id="ingest-feedback"
+          class="feedback-box is-hidden"
+          role="status"
+          aria-live="polite"
+        ></div>
+      </section>
+
+      <!-- Grounded Q&A & Citations Panel -->
+      <section class="card panel-query" aria-labelledby="query-heading">
+        <div class="card-header">
+          <h2 id="query-heading" data-i18n="queryHeading">Grounded Q&amp;A &amp; Citations</h2>
+          <p class="card-description" data-i18n="queryDescription">
+            Ask a question in Arabic or English. Answers are grounded strictly in indexed document
+            chunks.
+          </p>
+        </div>
+
+        <form id="query-form" class="stack" novalidate>
+          <div class="field">
+            <label for="query-input" class="field-label" data-i18n="queryLabel">
+              Your Question
+            </label>
+            <textarea
+              id="query-input"
+              name="query"
+              dir="auto"
+              rows="3"
+              maxlength="2000"
+              class="textarea"
+              placeholder="Ask about your indexed PDFs in English or العربية..."
+              required
+            ></textarea>
+          </div>
+
+          <div class="query-actions">
+            <div class="topk-control">
+              <label for="top-k-select" class="field-label-inline" data-i18n="topKLabel">
+                Top-K Chunks
+              </label>
+              <select id="top-k-select" name="top_k" class="select">
+                <option value="1">1</option>
+                <option value="3">3</option>
+                <option value="5" selected>5</option>
+                <option value="8">8</option>
+                <option value="10">10</option>
+                <option value="15">15</option>
+                <option value="20">20</option>
+              </select>
+            </div>
+
+            <button type="submit" id="query-submit-btn" class="btn btn-primary">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <span id="query-btn-label" data-i18n="queryBtn">Ask Assistant</span>
+            </button>
+          </div>
+        </form>
+
+        <div
+          id="query-error"
+          class="feedback-box feedback-box--error is-hidden"
+          role="alert"
+          aria-live="assertive"
+        ></div>
+
+        <div id="answer-section" class="answer-section is-hidden" aria-live="polite">
+          <div class="answer-header">
+            <h3 id="answer-heading" data-i18n="answerHeading">Answer</h3>
+            <div id="answer-badges" class="badge-row"></div>
+          </div>
+
+          <div id="answer-card" class="answer-card">
+            <p id="answer-text" class="answer-text" dir="auto"></p>
+            <p id="abstention-note" class="abstention-note is-hidden"></p>
+          </div>
+
+          <div class="citations-block">
+            <div class="citations-header">
+              <h3 id="citations-heading" data-i18n="citationsHeading">Source Citations</h3>
+              <span id="citations-count" class="count-pill">0</span>
+            </div>
+            <p id="citations-empty" class="citations-empty is-hidden"></p>
+            <ol id="citations-list" class="citations-list"></ol>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <div class="container footer-inner">
+        <span data-i18n="footerNote">
+          Verbatim raw display text is shown in citations for transparent bilingual verification.
+        </span>
+      </div>
+    </footer>
+  </body>
+</html>

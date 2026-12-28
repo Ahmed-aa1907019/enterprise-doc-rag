@@ -5,8 +5,11 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from rag_assistant import __version__
 from rag_assistant.api.routes.health import router as health_router
@@ -21,6 +24,8 @@ from rag_assistant.services.retrieval import RetrievalService
 from rag_assistant.services.vector_store import ChromaVectorStore
 
 logger = logging.getLogger(__name__)
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 def create_app(
@@ -93,6 +98,13 @@ def create_app(
     app.include_router(health_router, prefix="/api/v1")
     app.include_router(ingest_router, prefix="/api/v1")
     app.include_router(query_router, prefix="/api/v1")
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.get("/", include_in_schema=False)
+    async def serve_demo_ui() -> FileResponse:
+        """Serve the minimal bilingual Arabic (RTL) / English (LTR) demo UI."""
+        return FileResponse(STATIC_DIR / "index.html", media_type="text/html; charset=utf-8")
 
     return app
 
