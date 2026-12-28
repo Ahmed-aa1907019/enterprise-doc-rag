@@ -48,7 +48,8 @@ def test_parser_extracts_bilingual_multi_page_pdf(
 
     assert parsed.pages[1].page_number == 2
     assert parsed.pages[1].language == "ar"
-    assert "سياسة" in parsed.pages[1].display_text
+    assert "سياسة العمل عن بعد" in parsed.pages[1].display_text
+    assert "الأسبوع" in parsed.pages[1].display_text
 
 
 def test_parser_flags_low_text_pages_without_ocr(

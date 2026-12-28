@@ -1,48 +1,25 @@
-"""Shared pytest fixtures, including programmatic Arabic & English PDF builders."""
+"""Shared pytest fixtures, including OS-independent Arabic & English PDF builders."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from html import escape
-from pathlib import Path
 
 import pymupdf
 import pytest
 
-from rag_assistant.ingestion.normalizer import detect_language
-
-
-def _find_unicode_font() -> Path | None:
-    """Locate a system TrueType font that supports both Arabic and Latin glyphs."""
-    candidates = [
-        Path(r"C:\Windows\Fonts\tahoma.ttf"),
-        Path(r"C:\Windows\Fonts\arial.ttf"),
-        Path(r"C:\Windows\Fonts\segoeui.ttf"),
-        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-        Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
-    ]
-    for path in candidates:
-        if path.is_file():
-            return path
-    return None
+_HELVETICA_FONT_BUFFER = pymupdf.Font("helv").buffer
 
 
 def build_pdf_bytes(pages: list[str]) -> bytes:
     """Generate a real multi-page PDF in memory containing the supplied page texts.
 
-    Uses PyMuPDF's Story/HTML layout (`insert_htmlbox`) with `dir="rtl"` for Arabic
-    pages and a Unicode TrueType font so Arabic shaping and logical reading order
-    match real-world bilingual PDFs.
+    Uses ISO 32000-1 `/Span <</ActualText <FEFF...>>> BDC ... EMC` marked-content
+    spans (UTF-16BE with BOM) over PyMuPDF's built-in Base-14 Helvetica font so
+    Arabic (including diacritics, ligatures, and Arabic-Indic digits) and English
+    text extract identically in logical order on Windows, macOS, and minimal Linux
+    CI runners without depending on host system fonts.
     """
     doc = pymupdf.open()
-    unicode_font = _find_unicode_font()
-    archive = pymupdf.Archive(str(unicode_font.parent)) if unicode_font is not None else None
-    css = (
-        f"@font-face {{ font-family: TestUni; src: url({unicode_font.name}); }} "
-        "body { font-family: TestUni; font-size: 11pt; }"
-        if unicode_font is not None
-        else "body { font-size: 11pt; }"
-    )
 
     try:
         for text in pages:
@@ -50,11 +27,25 @@ def build_pdf_bytes(pages: list[str]) -> bytes:
             if not text:
                 continue
 
-            rect = pymupdf.Rect(50, 50, 545, 792)
-            direction = "rtl" if detect_language(text) == "ar" else "ltr"
-            html_body = "<br/>".join(escape(line) for line in text.splitlines())
-            html = f'<div dir="{direction}">{html_body}</div>'
-            page.insert_htmlbox(rect, html, css=css, archive=archive)
+            page.insert_font(fontname="F1", fontbuffer=_HELVETICA_FONT_BUFFER)
+            stream_parts: list[str] = ["BT", "/F1 11 Tf", "50 780 Td", "16 TL"]
+
+            for idx, line in enumerate(text.splitlines()):
+                if idx > 0:
+                    stream_parts.append("T*")
+                if not line:
+                    continue
+                utf16_hex = (b"\xfe\xff" + line.encode("utf-16-be")).hex().upper()
+                stream_parts.append(f"/Span <</ActualText <{utf16_hex}>>> BDC")
+                stream_parts.append("( ) Tj")
+                stream_parts.append("EMC")
+
+            stream_parts.append("ET")
+
+            content_xref = doc.get_new_xref()
+            doc.update_object(content_xref, "<<>>")
+            doc.update_stream(content_xref, "\n".join(stream_parts).encode("ascii"))
+            page.set_contents(content_xref)
 
         return doc.tobytes()
     finally:
