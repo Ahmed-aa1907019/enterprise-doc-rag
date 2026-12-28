@@ -41,3 +41,6 @@ jobs:
 
       - name: Run deterministic offline RAG evaluation
         run: python scripts/run_eval.py --mode offline
+
+      - name: Build Docker image
+        run: docker build -t enterprise-doc-rag:ci .

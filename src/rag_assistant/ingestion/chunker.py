@@ -99,19 +99,13 @@ class BilingualTextChunker:
             return [text]
 
         if not separators:
-            return [
-                text[i : i + self.chunk_size]
-                for i in range(0, len(text), self.chunk_size)
-            ]
+            return [text[i : i + self.chunk_size] for i in range(0, len(text), self.chunk_size)]
 
         sep = separators[0]
         remaining_seps = separators[1:]
 
         if sep == "":
-            return [
-                text[i : i + self.chunk_size]
-                for i in range(0, len(text), self.chunk_size)
-            ]
+            return [text[i : i + self.chunk_size] for i in range(0, len(text), self.chunk_size)]
 
         if sep not in text:
             return self._recursive_split(text, remaining_seps)

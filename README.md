@@ -1,5 +1,7 @@
 # Enterprise Bilingual (Arabic/English) RAG Document Assistant
 
+[![CI](https://github.com/Ahmed-aa1907019/enterprise-doc-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/Ahmed-aa1907019/enterprise-doc-rag/actions/workflows/ci.yml)
+
 A production-style Retrieval-Augmented Generation (RAG) service for **Arabic, English, and cross-lingual enterprise PDFs**, built with FastAPI, PyMuPDF, local multilingual E5 embeddings, persistent ChromaDB, and Google Gemini.
 
 Designed around three core engineering pillars: **bilingual RTL fidelity**, **defense-in-depth security**, and **reproducible evaluation**.
@@ -262,7 +264,7 @@ All settings are typed and validated via Pydantic `BaseSettings` (`src/rag_assis
 
 ```text
 enterprise-doc-rag/
-├── .github/workflows/ci.yml   # GitHub Actions CI (ruff check, pytest, offline eval)
+├── .github/workflows/ci.yml   # GitHub Actions CI (ruff check, pytest, offline eval, docker build)
 ├── Dockerfile                 # Multi-layer cached, non-root Python 3.11-slim image
 ├── .dockerignore              # Excludes secrets, .git, caches, and local data/
 ├── docker-compose.yml         # Local deployment with env_file and persistent volumes

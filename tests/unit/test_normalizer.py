@@ -13,8 +13,7 @@ def test_normalize_display_text_cleans_presentation_forms_and_whitespace() -> No
     """NFKC should convert Arabic presentation forms and tidy irregular PDF spacing."""
     # "\uFE8D\uFEDF\uFECC\uFEAE\uFE91\uFEF4\uFE94" is Arabic Presentation Forms for "العربية"
     raw = (
-        "  \u200f\uFE8D\uFEDF\uFECC\uFEAE\uFE91\uFEF4\uFE94   و   English"
-        "\r\n\r\n\r\nParagraph 2  "
+        "  \u200f\ufe8d\ufedf\ufecc\ufeae\ufe91\ufef4\ufe94   و   English\r\n\r\n\r\nParagraph 2  "
     )
     cleaned = normalize_display_text(raw)
 

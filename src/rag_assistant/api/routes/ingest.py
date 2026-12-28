@@ -96,8 +96,13 @@ async def ingest_document(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=detail,
         ) from None
-    except Exception:
-        logger.exception("Unexpected error while ingesting uploaded PDF '%s'.", safe_filename)
+    except Exception as exc:
+        # Log only the exception type—never secrets, `.env` values, or raw stack traces.
+        logger.error(
+            "Unexpected error while ingesting uploaded PDF '%s' (%s).",
+            safe_filename,
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An internal error occurred while ingesting the document.",
