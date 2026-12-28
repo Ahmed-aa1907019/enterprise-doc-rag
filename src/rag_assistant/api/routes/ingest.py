@@ -73,12 +73,17 @@ async def ingest_document(
         )
 
         # Offload CPU-bound PyMuPDF parsing, chunking, embedding, and DB I/O off the event loop.
-        return await asyncio.to_thread(
+        response = await asyncio.to_thread(
             ingestion_service.ingest_pdf,
             file_bytes,
             safe_filename,
             content_type=file.content_type,
         )
+        if not response.is_duplicate:
+            rag_service = getattr(request.app.state, "rag_service", None)
+            if rag_service is not None:
+                rag_service.clear_cache()
+        return response
     except IngestionValidationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
     except DocumentParseError as exc:

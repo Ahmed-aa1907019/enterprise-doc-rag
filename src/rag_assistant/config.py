@@ -45,16 +45,24 @@ class Settings(BaseSettings):
     chunk_overlap: int = Field(default=150, ge=0, le=1000)
 
     # Retrieval & Grounding
-    default_top_k: int = Field(default=5, ge=1, le=20)
+    default_top_k: int = Field(default=5, ge=1, le=50)
+    max_top_k: int = Field(default=20, ge=1, le=50)
     min_relevance_score: float = Field(default=0.72, ge=0.0, le=1.0)
+    max_query_length: int = Field(default=2000, ge=50, le=10000)
+    query_cache_size: int = Field(default=128, ge=0, le=4096)
 
     @model_validator(mode="after")
     def validate_chunking_bounds(self) -> Settings:
-        """Ensure chunk overlap is strictly smaller than chunk size."""
+        """Ensure chunk overlap and top-k bounds are internally consistent."""
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError(
                 f"chunk_overlap ({self.chunk_overlap}) must be smaller than "
                 f"chunk_size ({self.chunk_size})."
+            )
+        if self.default_top_k > self.max_top_k:
+            raise ValueError(
+                f"default_top_k ({self.default_top_k}) must not exceed "
+                f"max_top_k ({self.max_top_k})."
             )
         return self
 

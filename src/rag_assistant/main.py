@@ -11,10 +11,13 @@ from fastapi import FastAPI
 from rag_assistant import __version__
 from rag_assistant.api.routes.health import router as health_router
 from rag_assistant.api.routes.ingest import router as ingest_router
+from rag_assistant.api.routes.query import router as query_router
 from rag_assistant.config import Settings, get_settings
 from rag_assistant.logging_config import configure_logging
 from rag_assistant.services.embeddings import BaseEmbeddingService, MultilingualEmbeddingService
 from rag_assistant.services.ingestion import IngestionService
+from rag_assistant.services.rag import BaseLLMClient, GeminiLLMClient, RAGService
+from rag_assistant.services.retrieval import RetrievalService
 from rag_assistant.services.vector_store import ChromaVectorStore
 
 logger = logging.getLogger(__name__)
@@ -26,6 +29,9 @@ def create_app(
     embedding_service: BaseEmbeddingService | None = None,
     vector_store: ChromaVectorStore | None = None,
     ingestion_service: IngestionService | None = None,
+    retrieval_service: RetrievalService | None = None,
+    llm_client: BaseLLMClient | None = None,
+    rag_service: RAGService | None = None,
 ) -> FastAPI:
     """Construct and configure a FastAPI application instance.
 
@@ -41,6 +47,17 @@ def create_app(
         active_settings,
         embedding_service=active_embedding_service,
         vector_store=active_vector_store,
+    )
+    active_retrieval_service = retrieval_service or RetrievalService.from_settings(
+        active_settings,
+        embedding_service=active_embedding_service,
+        vector_store=active_vector_store,
+    )
+    active_llm_client = llm_client or GeminiLLMClient.from_settings(active_settings)
+    active_rag_service = rag_service or RAGService.from_settings(
+        active_settings,
+        retrieval_service=active_retrieval_service,
+        llm_client=active_llm_client,
     )
 
     @asynccontextmanager
@@ -70,8 +87,12 @@ def create_app(
     app.state.embedding_service = active_embedding_service
     app.state.vector_store = active_vector_store
     app.state.ingestion_service = active_ingestion_service
+    app.state.retrieval_service = active_retrieval_service
+    app.state.llm_client = active_llm_client
+    app.state.rag_service = active_rag_service
     app.include_router(health_router, prefix="/api/v1")
     app.include_router(ingest_router, prefix="/api/v1")
+    app.include_router(query_router, prefix="/api/v1")
 
     return app
 

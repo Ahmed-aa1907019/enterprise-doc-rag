@@ -19,6 +19,10 @@ def test_default_settings_values() -> None:
     assert settings.chunk_size == 800
     assert settings.chunk_overlap == 150
     assert settings.max_upload_bytes == 25 * 1024 * 1024
+    assert settings.default_top_k == 5
+    assert settings.max_top_k == 20
+    assert settings.max_query_length == 2000
+    assert settings.query_cache_size == 128
     assert settings.has_gemini_api_key is False
 
 
@@ -26,6 +30,12 @@ def test_chunk_overlap_must_be_smaller_than_chunk_size() -> None:
     """Overlap equal to or larger than chunk_size should raise a validation error."""
     with pytest.raises(ValidationError, match="chunk_overlap"):
         Settings(_env_file=None, chunk_size=500, chunk_overlap=500)
+
+
+def test_default_top_k_cannot_exceed_max_top_k() -> None:
+    """default_top_k greater than max_top_k should raise a validation error."""
+    with pytest.raises(ValidationError, match="default_top_k"):
+        Settings(_env_file=None, default_top_k=10, max_top_k=5)
 
 
 def test_has_gemini_api_key_strips_whitespace() -> None:

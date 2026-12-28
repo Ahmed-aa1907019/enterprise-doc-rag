@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from rag_assistant.config import Settings
 from rag_assistant.schemas.documents import DocumentRecord, LanguageCode, TextChunk
+from rag_assistant.schemas.query import RetrievedChunk
 
 logger = logging.getLogger(__name__)
 
@@ -275,6 +276,69 @@ class ChromaVectorStore:
 
         collection.delete(where={"doc_id": doc_id})
         return len(ids)
+
+    def query_similar(
+        self,
+        query_embedding: Sequence[float],
+        *,
+        top_k: int = 5,
+        doc_id: str | None = None,
+    ) -> list[RetrievedChunk]:
+        """Query top-k nearest chunks by cosine similarity, preserving raw display text."""
+        if top_k <= 0:
+            raise ValueError("top_k must be positive.")
+        if not query_embedding:
+            raise ValueError("query_embedding must not be empty.")
+
+        collection = self._get_collection()
+        total_chunks = int(collection.count())
+        if total_chunks == 0:
+            return []
+
+        where_filter = {"doc_id": doc_id} if doc_id else None
+        n_results = min(top_k, total_chunks)
+
+        result = collection.query(
+            query_embeddings=[[float(val) for val in query_embedding]],
+            n_results=n_results,
+            where=where_filter,
+            include=["metadatas", "distances"],
+        )
+
+        ids_lists = result.get("ids") or []
+        metadatas_lists = result.get("metadatas") or []
+        distances_lists = result.get("distances") or []
+
+        if not ids_lists or not ids_lists[0]:
+            return []
+
+        ids = ids_lists[0]
+        metadatas = metadatas_lists[0] if metadatas_lists else []
+        distances = distances_lists[0] if distances_lists else []
+
+        retrieved: list[RetrievedChunk] = []
+        for chunk_id, meta, dist in zip(ids, metadatas, distances, strict=False):
+            if meta is None:
+                continue
+            distance = max(0.0, float(dist))
+            # ChromaDB cosine space returns distance = 1 - cosine_similarity.
+            similarity = max(0.0, min(1.0, 1.0 - distance))
+            retrieved.append(
+                RetrievedChunk(
+                    chunk_id=str(chunk_id),
+                    doc_id=str(meta["doc_id"]),
+                    source_filename=str(meta["filename"]),
+                    page=int(meta["page_number"]),
+                    chunk_index=int(meta.get("chunk_index", 0)),
+                    display_text=str(meta["display_text"]),
+                    language=cast(LanguageCode, meta.get("language", "unknown")),
+                    score=round(similarity, 6),
+                    distance=round(distance, 6),
+                )
+            )
+
+        retrieved.sort(key=lambda item: item.score, reverse=True)
+        return retrieved
 
     def count(self) -> int:
         """Return total number of stored chunks in the collection."""
