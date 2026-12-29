@@ -134,6 +134,12 @@ def test_build_grounded_prompt_delimits_untrusted_chunks_and_neutralizes_injecti
     assert "NEVER put a page number in the n position" in system_instruction
     assert "NEVER list bare numbers" in system_instruction
     assert "NEVER mix Arabic and Latin scripts inside a single word" in system_instruction
+    assert "numbers, dates, limits, or amounts" in system_instruction
+    assert "answer each part with exactly one value" in system_instruction
+    assert "copied verbatim from the cited chunk" in system_instruction
+    assert "does not appear verbatim in the chunks" in system_instruction
+    assert "do not mention unrelated figures, limits, or categories" in system_instruction
+    assert "matching the question's exact condition and state that condition" in system_instruction
 
     # User prompt strictly separates untrusted context from user question.
     assert "<untrusted_context " in user_prompt
