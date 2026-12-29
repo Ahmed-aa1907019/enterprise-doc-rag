@@ -143,6 +143,15 @@
           </div>
 
           <form id="query-form" class="stack" novalidate>
+            <div class="scope-control">
+              <label for="doc-scope-select" class="field-label-inline" data-i18n="docScopeLabel">
+                Search in
+              </label>
+              <select id="doc-scope-select" name="doc_id" class="select select-scope" dir="auto">
+                <option value="" data-i18n="docScopeAll">All documents</option>
+              </select>
+            </div>
+
             <div class="field">
               <label for="query-input" class="field-label" data-i18n="queryLabel">
                 Your question

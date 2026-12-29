@@ -426,6 +426,18 @@ html[lang="ar"] .textarea {
   background-color: var(--bg-surface);
 }
 
+.scope-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.65rem;
+}
+
+.select-scope {
+  max-width: 100%;
+  min-width: 12rem;
+}
+
 .action-buttons {
   display: inline-flex;
   flex-wrap: wrap;

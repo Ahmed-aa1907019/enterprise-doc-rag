@@ -82,8 +82,9 @@ class _RecordingRetrievalService:
         *,
         top_k: int | None = None,
         min_score: float | None = None,
+        doc_id: str | None = None,
     ) -> RetrievalResult:
-        result = self._inner.retrieve(query, top_k=top_k, min_score=min_score)
+        result = self._inner.retrieve(query, top_k=top_k, min_score=min_score, doc_id=doc_id)
         self._recorded[(result.normalized_query, result.top_k)] = result
         return result
 

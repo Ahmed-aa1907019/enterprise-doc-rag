@@ -539,3 +539,95 @@ def test_strip_markdown_formatting_and_full_text_citations() -> None:
     assert citations[0].snippet.endswith("…")
     assert citations[0].full_text == long_text
     assert len(citations[0].full_text) > len(citations[0].snippet)
+
+
+def test_document_scope_filter_documents_list_and_cache_separation(
+    tmp_path: Path,
+    pdf_factory: Callable[[list[str]], bytes],
+) -> None:
+    """GET /documents lists uploads; POST /query filters by doc_id and isolates cache keys."""
+    pdf_a = pdf_factory(["Alpha Security Handbook: MFA is mandatory for alpha staff."])
+    pdf_b = pdf_factory(["Beta Security Handbook: MFA is mandatory for beta contractors."])
+    settings = _build_test_settings(tmp_path)
+    embedder = SemanticFakeEmbedder()
+    llm = FakeLLMClient()
+    app = create_app(settings=settings, embedding_service=embedder, llm_client=llm)
+
+    with TestClient(app) as client:
+        empty_list = client.get("/api/v1/documents")
+        assert empty_list.status_code == 200
+        assert empty_list.json() == {"documents": []}
+
+        ing_a = client.post(
+            "/api/v1/ingest",
+            files={"file": ("alpha.pdf", pdf_a, "application/pdf")},
+        )
+        ing_b = client.post(
+            "/api/v1/ingest",
+            files={"file": ("beta.pdf", pdf_b, "application/pdf")},
+        )
+        assert ing_a.status_code == 200
+        assert ing_b.status_code == 200
+        doc_a = ing_a.json()["document"]["doc_id"]
+        doc_b = ing_b.json()["document"]["doc_id"]
+
+        listed = client.get("/api/v1/documents")
+        assert listed.status_code == 200
+        listed_docs = listed.json()["documents"]
+        assert {d["doc_id"] for d in listed_docs} == {doc_a, doc_b}
+        assert {d["filename"] for d in listed_docs} == {"alpha.pdf", "beta.pdf"}
+        assert all("page_count" in d and "chunk_count" in d for d in listed_docs)
+
+        # Unscoped query searches both documents
+        q_all = client.post("/api/v1/query", json={"query": "Is MFA mandatory?", "top_k": 5})
+        assert q_all.status_code == 200
+        assert q_all.json()["cached"] is False
+        assert {c["source_filename"] for c in q_all.json()["citations"]} == {
+            "alpha.pdf",
+            "beta.pdf",
+        }
+
+        # Same query scoped to doc_a must NOT reuse the unscoped cache entry
+        q_a = client.post(
+            "/api/v1/query",
+            json={"query": "Is MFA mandatory?", "top_k": 5, "doc_id": doc_a},
+        )
+        assert q_a.status_code == 200
+        assert q_a.json()["cached"] is False
+        assert [c["source_filename"] for c in q_a.json()["citations"]] == ["alpha.pdf"]
+
+        # Repeat scoped query to doc_a hits cache
+        q_a_repeat = client.post(
+            "/api/v1/query",
+            json={"query": "Is MFA mandatory?", "top_k": 5, "doc_id": doc_a},
+        )
+        assert q_a_repeat.status_code == 200
+        assert q_a_repeat.json()["cached"] is True
+
+        # Same query scoped to doc_b must NOT hit doc_a's cache
+        q_b = client.post(
+            "/api/v1/query",
+            json={"query": "Is MFA mandatory?", "top_k": 5, "doc_id": doc_b},
+        )
+        assert q_b.status_code == 200
+        assert q_b.json()["cached"] is False
+        assert [c["source_filename"] for c in q_b.json()["citations"]] == ["beta.pdf"]
+
+        # Unknown syntactically valid doc_id abstains cleanly without calling LLM
+        llm_calls_before = llm.call_count
+        q_missing = client.post(
+            "/api/v1/query",
+            json={"query": "Is MFA mandatory?", "doc_id": "doc_0000000000000000"},
+        )
+        assert q_missing.status_code == 200
+        assert q_missing.json()["grounded"] is False
+        assert q_missing.json()["citations"] == []
+        assert llm.call_count == llm_calls_before
+
+        # Malformed doc_id is rejected with HTTP 422
+        for bad_id in ("../etc/passwd", "doc with spaces", "x" * 65):
+            bad_res = client.post(
+                "/api/v1/query",
+                json={"query": "Is MFA mandatory?", "doc_id": bad_id},
+            )
+            assert bad_res.status_code == 422

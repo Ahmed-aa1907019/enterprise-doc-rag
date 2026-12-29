@@ -75,3 +75,19 @@ class UploadResponse(BaseModel):
 
     document: DocumentRecord
     is_duplicate: bool = False
+
+
+class DocumentSummary(BaseModel):
+    """Lightweight document summary returned by `GET /api/v1/documents`."""
+
+    doc_id: str
+    filename: str
+    page_count: int = Field(..., ge=0)
+    chunk_count: int = Field(..., ge=0)
+    uploaded_at: datetime
+
+
+class DocumentListResponse(BaseModel):
+    """API response listing currently indexed PDF documents."""
+
+    documents: list[DocumentSummary] = Field(default_factory=list)

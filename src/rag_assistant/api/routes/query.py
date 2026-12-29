@@ -38,6 +38,7 @@ async def query_documents(
             rag_service.answer_query,
             payload.query,
             top_k=payload.top_k,
+            doc_id=payload.doc_id,
         )
     except QueryValidationError as exc:
         raise HTTPException(

@@ -208,5 +208,63 @@ def test_retrieval_validation_rejects_invalid_queries_and_top_k(tmp_path: Path) 
 
         with pytest.raises(QueryValidationError, match="top_k"):
             service.retrieve("Valid question", top_k=6)
+
+        with pytest.raises(QueryValidationError, match="doc_id"):
+            service.retrieve("Valid question", doc_id="../invalid")
+    finally:
+        store.close()
+
+
+def test_retrieval_scopes_results_via_chroma_where_filter(tmp_path: Path) -> None:
+    """Passing doc_id must filter in ChromaDB so only chunks from that document are returned."""
+    embedder = KeywordVectorEmbedder()
+    store = ChromaVectorStore(persist_dir=tmp_path / "chroma", collection_name="scope_test")
+
+    def _upsert(doc_id: str, filename: str, text: str, hchar: str) -> None:
+        doc = DocumentRecord(
+            doc_id=doc_id,
+            filename=filename,
+            sha256=hchar * 64,
+            page_count=1,
+            chunk_count=1,
+            languages=["en"],
+            warnings=[],
+            uploaded_at=datetime(2026, 12, 28, 12, 0, tzinfo=UTC),
+        )
+        chunk = TextChunk(
+            chunk_id=f"{doc_id}_p1_c0",
+            doc_id=doc_id,
+            filename=filename,
+            page_number=1,
+            chunk_index=0,
+            display_text=text,
+            search_text=normalize_search_text(text),
+            language="en",
+            char_count=len(text),
+        )
+        store.upsert_chunks([chunk], embedder.embed_passages([chunk.search_text]), doc)
+
+    try:
+        _upsert("doc_alpha", "alpha_security.pdf", "Alpha MFA security policy.", "a")
+        _upsert("doc_beta", "beta_security.pdf", "Beta MFA security policy.", "b")
+
+        service = RetrievalService(
+            embedding_service=embedder,
+            vector_store=store,
+            default_top_k=5,
+            min_relevance_score=0.72,
+        )
+
+        all_res = service.retrieve("What is the MFA security policy?")
+        assert {c.doc_id for c in all_res.chunks} == {"doc_alpha", "doc_beta"}
+
+        alpha_res = service.retrieve("What is the MFA security policy?", doc_id="doc_alpha")
+        assert [c.doc_id for c in alpha_res.chunks] == ["doc_alpha"]
+
+        beta_res = service.retrieve("What is the MFA security policy?", doc_id="doc_beta")
+        assert [c.doc_id for c in beta_res.chunks] == ["doc_beta"]
+
+        missing_res = service.retrieve("What is the MFA security policy?", doc_id="doc_unknown")
+        assert missing_res.chunks == []
     finally:
         store.close()

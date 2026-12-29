@@ -10,7 +10,7 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
 
 from rag_assistant.config import Settings
 from rag_assistant.ingestion.base import DocumentParseError
-from rag_assistant.schemas.documents import UploadResponse
+from rag_assistant.schemas.documents import DocumentListResponse, DocumentSummary, UploadResponse
 from rag_assistant.services.ingestion import (
     IngestionService,
     IngestionValidationError,
@@ -18,6 +18,7 @@ from rag_assistant.services.ingestion import (
     validate_pdf_mime_type,
     validate_pdf_payload,
 )
+from rag_assistant.services.vector_store import ChromaVectorStore
 
 logger = logging.getLogger(__name__)
 
@@ -116,3 +117,34 @@ async def ingest_document(
         ) from None
     finally:
         await file.close()
+
+
+@router.get(
+    "/documents",
+    response_model=DocumentListResponse,
+    summary="List indexed PDF documents",
+)
+async def list_documents(request: Request) -> DocumentListResponse:
+    """Return lightweight metadata for all currently indexed PDF documents."""
+    vector_store: ChromaVectorStore = request.app.state.vector_store
+
+    try:
+        records = await asyncio.to_thread(vector_store.list_documents)
+        return DocumentListResponse(
+            documents=[
+                DocumentSummary(
+                    doc_id=rec.doc_id,
+                    filename=rec.filename,
+                    page_count=rec.page_count,
+                    chunk_count=rec.chunk_count,
+                    uploaded_at=rec.uploaded_at,
+                )
+                for rec in records
+            ]
+        )
+    except Exception as exc:
+        logger.error("Unexpected error while listing documents (%s).", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An internal error occurred while listing documents.",
+        ) from None

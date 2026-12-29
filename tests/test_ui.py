@@ -157,8 +157,14 @@ def test_ui_ux_improvements_present_in_both_languages(tmp_path: Path) -> None:
     assert 'class="steps-strip-sep"' in html
     assert html.count('class="step-badge"') == 3
 
-    # 3. Localized sample-question chips & quiet multi-document search scope note
+    # 3. Localized sample-question chips, document scope selector, and search scope note
     assert 'id="sample-chips"' in html
+    assert 'id="doc-scope-select"' in html
+    assert "All documents" in html
+    assert "كل المستندات" in js
+    assert "نطاق البحث" in js
+    assert "/api/v1/documents" in js
+    assert "requestBody.doc_id = selectedDocId" in js
     assert "sampleQuestions" in js
     assert "What is this document about and who wrote it?" in js
     assert "ما موضوع هذا المستند ومن كتبه؟" in js
@@ -249,6 +255,7 @@ def test_existing_health_docs_and_api_routes_remain_unaffected(
     paths = openapi_res.json()["paths"]
     assert "/api/v1/health" in paths
     assert "/api/v1/ingest" in paths
+    assert "/api/v1/documents" in paths
     assert "/api/v1/query" in paths
 
     assert ingest_res.status_code == 200

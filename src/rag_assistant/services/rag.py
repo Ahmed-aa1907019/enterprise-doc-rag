@@ -13,7 +13,7 @@ from rag_assistant.config import Settings
 from rag_assistant.schemas.documents import LanguageCode
 from rag_assistant.schemas.query import Citation, QueryResponse, RetrievedChunk
 from rag_assistant.services.embeddings import BaseEmbeddingService
-from rag_assistant.services.retrieval import RetrievalService
+from rag_assistant.services.retrieval import RetrievalService, normalize_doc_id
 from rag_assistant.services.vector_store import ChromaVectorStore
 
 logger = logging.getLogger(__name__)
@@ -300,17 +300,20 @@ def build_citations(
     ]
 
 
+QueryCacheKey = tuple[str, int] | tuple[str, int, str | None]
+
+
 class BoundedQueryCache:
-    """Lightweight, thread-safe LRU cache keyed on `(normalized_query, top_k)`."""
+    """Lightweight, thread-safe LRU cache keyed on `(normalized_query, top_k, doc_id)`."""
 
     def __init__(self, maxsize: int = 128) -> None:
         if maxsize < 0:
             raise ValueError("maxsize must be non-negative.")
         self.maxsize = maxsize
-        self._entries: OrderedDict[tuple[str, int], QueryResponse] = OrderedDict()
+        self._entries: OrderedDict[QueryCacheKey, QueryResponse] = OrderedDict()
         self._lock = threading.Lock()
 
-    def get(self, key: tuple[str, int]) -> QueryResponse | None:
+    def get(self, key: QueryCacheKey) -> QueryResponse | None:
         """Return a deep copy of a cached response (marked `cached=True`) or `None`."""
         if self.maxsize == 0:
             return None
@@ -321,7 +324,7 @@ class BoundedQueryCache:
             self._entries.move_to_end(key)
             return cached.model_copy(update={"cached": True}, deep=True)
 
-    def set(self, key: tuple[str, int], value: QueryResponse) -> None:
+    def set(self, key: QueryCacheKey, value: QueryResponse) -> None:
         """Store a response in the bounded cache, evicting the oldest entry when full."""
         if self.maxsize == 0:
             return
@@ -389,19 +392,32 @@ class RAGService:
         """Current number of cached query responses."""
         return len(self._cache)
 
-    def answer_query(self, query: str, *, top_k: int | None = None) -> QueryResponse:
+    def answer_query(
+        self,
+        query: str,
+        *,
+        top_k: int | None = None,
+        doc_id: str | None = None,
+    ) -> QueryResponse:
         """Execute cached retrieval and grounded bilingual answer generation."""
         raw_query, normalized_query, _query_language, effective_top_k = (
             self.retrieval_service.normalize_and_validate_query(query, top_k=top_k)
         )
-        cache_key = (normalized_query, effective_top_k)
+        effective_doc_id = normalize_doc_id(doc_id)
+        cache_key: QueryCacheKey = (normalized_query, effective_top_k, effective_doc_id)
 
         cached_response = self._cache.get(cache_key)
         if cached_response is not None:
-            logger.info("Query cache hit (top_k=%d).", effective_top_k)
+            logger.info(
+                "Query cache hit (top_k=%d, scoped=%s).", effective_top_k, bool(effective_doc_id)
+            )
             return cached_response
 
-        retrieval = self.retrieval_service.retrieve(raw_query, top_k=effective_top_k)
+        retrieval = self.retrieval_service.retrieve(
+            raw_query,
+            top_k=effective_top_k,
+            doc_id=effective_doc_id,
+        )
 
         if not retrieval.chunks:
             fallback = QueryResponse(

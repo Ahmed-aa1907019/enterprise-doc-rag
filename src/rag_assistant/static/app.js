@@ -39,6 +39,8 @@ const TRANSLATIONS = {
     queryDescription:
       "Write your question in Arabic or English. Answers stay grounded in your uploaded documents.",
     searchScopeNote: "Search covers all documents you uploaded.",
+    docScopeLabel: "Search in",
+    docScopeAll: "All documents",
     queryLabel: "Your question",
     queryPlaceholder: "Ask about your uploaded PDFs in English or العربية…",
     sampleLabel: "Try an example:",
@@ -101,6 +103,8 @@ const TRANSLATIONS = {
     queryDescription:
       "اكتب سؤالك بالعربية أو الإنجليزية. تعتمد الإجابات حصراً على المستندات التي رفعتها.",
     searchScopeNote: "يشمل البحث جميع المستندات التي رفعتها.",
+    docScopeLabel: "نطاق البحث",
+    docScopeAll: "كل المستندات",
     queryLabel: "سؤالك",
     queryPlaceholder: "اكتب سؤالك حول المستندات المرفوعة بالعربية أو English…",
     sampleLabel: "جرّب مثالاً سريعاً:",
@@ -142,6 +146,7 @@ const state = {
   isIngesting: false,
   isQuerying: false,
   health: null,
+  documents: [],
   lastIngest: null,
   lastIngestError: null,
   lastQueryResponse: null,
@@ -352,6 +357,7 @@ function setLanguage(lang) {
 
   elements.queryInput.placeholder = t("queryPlaceholder");
   renderSampleChips();
+  renderDocumentScopeOptions();
   updateSelectedFileLabel();
   updateButtonStates();
   renderHealthStatus();
@@ -403,6 +409,7 @@ function updateButtonStates() {
   elements.querySubmitBtn.setAttribute("aria-busy", String(state.isQuerying));
   elements.clearQueryBtn.disabled = state.isQuerying;
   elements.queryInput.disabled = state.isQuerying;
+  elements.docScopeSelect.disabled = state.isQuerying;
   elements.topKSelect.disabled = state.isQuerying;
   elements.queryBtnLabel.textContent = state.isQuerying
     ? t("queryBtnLoading")
@@ -455,6 +462,55 @@ async function fetchHealthStatus() {
     state.health = { ok: false, llmConfigured: false };
   }
   renderHealthStatus();
+}
+
+function renderDocumentScopeOptions() {
+  if (!elements.docScopeSelect) {
+    return;
+  }
+  const previousValue = elements.docScopeSelect.value || "";
+  const fragment = document.createDocumentFragment();
+
+  const allOption = document.createElement("option");
+  allOption.value = "";
+  allOption.textContent = t("docScopeAll");
+  fragment.appendChild(allOption);
+
+  let foundPrevious = false;
+  for (const doc of state.documents) {
+    if (!doc || typeof doc.doc_id !== "string" || !doc.doc_id) {
+      continue;
+    }
+    const opt = document.createElement("option");
+    opt.value = doc.doc_id;
+    opt.textContent = String(doc.filename || doc.doc_id);
+    if (doc.doc_id === previousValue) {
+      foundPrevious = true;
+    }
+    fragment.appendChild(opt);
+  }
+
+  elements.docScopeSelect.replaceChildren(fragment);
+  elements.docScopeSelect.value = foundPrevious ? previousValue : "";
+}
+
+async function fetchIndexedDocuments() {
+  try {
+    const response = await fetch("/api/v1/documents", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) {
+      return;
+    }
+    const payload = await parseJsonSafely(response);
+    if (payload && Array.isArray(payload.documents)) {
+      state.documents = payload.documents;
+      renderDocumentScopeOptions();
+    }
+  } catch {
+    // Keep existing options if list fetch fails transiently.
+  }
 }
 
 function renderIngestSuccess(data) {
@@ -718,6 +774,7 @@ async function handleIngestSubmit(event) {
 
     state.lastIngest = payload;
     renderIngestSuccess(payload);
+    fetchIndexedDocuments();
   } catch {
     state.lastIngestError = t("networkError");
     renderIngestError(state.lastIngestError);
@@ -745,6 +802,15 @@ async function handleQuerySubmit(event) {
     ? Math.min(20, Math.max(1, parsedTopK))
     : 5;
 
+  const selectedDocId = elements.docScopeSelect ? elements.docScopeSelect.value.trim() : "";
+  const requestBody = {
+    query: rawQuery,
+    top_k: boundedTopK,
+  };
+  if (selectedDocId) {
+    requestBody.doc_id = selectedDocId;
+  }
+
   state.isQuerying = true;
   clearQueryError();
   updateButtonStates();
@@ -756,10 +822,7 @@ async function handleQuerySubmit(event) {
         "Content-Type": "application/json",
         Accept: "application/json",
       },
-      body: JSON.stringify({
-        query: rawQuery,
-        top_k: boundedTopK,
-      }),
+      body: JSON.stringify(requestBody),
     });
     const payload = await parseJsonSafely(response);
 
@@ -795,6 +858,7 @@ function init() {
   elements.ingestFeedback = document.getElementById("ingest-feedback");
 
   elements.queryForm = document.getElementById("query-form");
+  elements.docScopeSelect = document.getElementById("doc-scope-select");
   elements.queryInput = document.getElementById("query-input");
   elements.sampleChipButtons = Array.from(document.querySelectorAll("#sample-chips .chip-btn"));
   elements.topKSelect = document.getElementById("top-k-select");
@@ -843,6 +907,7 @@ function init() {
 
   setLanguage("en");
   fetchHealthStatus();
+  fetchIndexedDocuments();
 }
 
 document.addEventListener("DOMContentLoaded", init);

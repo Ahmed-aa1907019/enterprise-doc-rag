@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from rag_assistant.config import Settings
 from rag_assistant.ingestion.normalizer import detect_language, normalize_search_text
@@ -13,9 +14,25 @@ from rag_assistant.services.vector_store import ChromaVectorStore
 
 logger = logging.getLogger(__name__)
 
+_DOC_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
 
 class QueryValidationError(ValueError):
     """Raised when an incoming user query or retrieval parameter is invalid."""
+
+
+def normalize_doc_id(doc_id: str | None) -> str | None:
+    """Validate an optional document filter ID, returning None when unset/blank."""
+    if doc_id is None:
+        return None
+    stripped = doc_id.strip()
+    if not stripped:
+        return None
+    if not _DOC_ID_PATTERN.match(stripped):
+        raise QueryValidationError(
+            "doc_id must be 1-64 characters containing only letters, digits, '_' or '-'."
+        )
+    return stripped
 
 
 class RetrievalService:
@@ -102,27 +119,31 @@ class RetrievalService:
         *,
         top_k: int | None = None,
         min_score: float | None = None,
+        doc_id: str | None = None,
     ) -> RetrievalResult:
         """Embed the search-normalized query and retrieve relevant chunks from ChromaDB."""
         raw_query, normalized_query, query_language, effective_top_k = (
             self.normalize_and_validate_query(query, top_k=top_k)
         )
+        effective_doc_id = normalize_doc_id(doc_id)
         threshold = self.min_relevance_score if min_score is None else min_score
 
         query_embedding = self.embedding_service.embed_query(normalized_query)
         candidates = self.vector_store.query_similar(
             query_embedding,
             top_k=effective_top_k,
+            doc_id=effective_doc_id,
         )
         relevant_chunks = [chunk for chunk in candidates if chunk.score >= threshold]
 
         logger.info(
-            "Retrieved %d/%d chunks above threshold %.2f (language=%s, top_k=%d).",
+            "Retrieved %d/%d chunks above threshold %.2f (language=%s, top_k=%d, scoped=%s).",
             len(relevant_chunks),
             len(candidates),
             threshold,
             query_language,
             effective_top_k,
+            bool(effective_doc_id),
         )
 
         return RetrievalResult(

@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import re
+
 from pydantic import BaseModel, Field, field_validator
 
 from rag_assistant.schemas.documents import LanguageCode
+
+_DOC_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class RetrievedChunk(BaseModel):
@@ -81,6 +85,11 @@ class QueryRequest(BaseModel):
         ge=1,
         description="Optional override for the number of chunks to retrieve.",
     )
+    doc_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Optional indexed document ID to restrict search to a single PDF.",
+    )
 
     @field_validator("query")
     @classmethod
@@ -89,6 +98,21 @@ class QueryRequest(BaseModel):
         stripped = value.strip()
         if not stripped:
             raise ValueError("Query must not be empty or whitespace only.")
+        return stripped
+
+    @field_validator("doc_id")
+    @classmethod
+    def validate_doc_id_format(cls, value: str | None) -> str | None:
+        """Normalize blank document filters to None and enforce safe identifier format."""
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        if not _DOC_ID_PATTERN.match(stripped):
+            raise ValueError(
+                "doc_id must be 1-64 characters containing only letters, digits, '_' or '-'."
+            )
         return stripped
 
 
