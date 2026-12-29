@@ -292,6 +292,7 @@ def run_evaluation(
                 retrieval_service=recording_retrieval,  # type: ignore[arg-type]
                 llm_client=active_llm,
                 cache_size=active_settings.query_cache_size,
+                enable_llm_verification=(mode == "live"),
             )
 
             query_results: list[QueryEvalResult] = []

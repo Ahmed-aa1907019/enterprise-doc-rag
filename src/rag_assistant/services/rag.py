@@ -12,6 +12,20 @@ from typing import Any, Protocol, runtime_checkable
 from rag_assistant.config import Settings
 from rag_assistant.schemas.documents import LanguageCode
 from rag_assistant.schemas.query import Citation, QueryResponse, RetrievedChunk
+from rag_assistant.services.answer_verifier import (
+    ConditionalMatchResult,
+    LLMVerificationVerdict,
+    build_constrained_answer_prompt,
+    build_regeneration_prompt,
+    build_tuple_extraction_prompt,
+    build_unverified_figures_fallback,
+    build_verification_prompt,
+    match_conditional_figures,
+    parse_and_validate_tuples,
+    parse_verification_verdict,
+    query_needs_conditional_extraction,
+    verify_answer_figures,
+)
 from rag_assistant.services.embeddings import BaseEmbeddingService
 from rag_assistant.services.retrieval import RetrievalService, normalize_doc_id
 from rag_assistant.services.vector_store import ChromaVectorStore
@@ -362,11 +376,13 @@ class RAGService:
         llm_client: BaseLLMClient,
         cache_size: int = 128,
         max_snippet_chars: int = _DEFAULT_CITATION_SNIPPET_CHARS,
+        enable_llm_verification: bool = True,
     ) -> None:
         self.retrieval_service = retrieval_service
         self.llm_client = llm_client
         self._cache = BoundedQueryCache(maxsize=cache_size)
         self.max_snippet_chars = max_snippet_chars
+        self.enable_llm_verification = enable_llm_verification
 
     @classmethod
     def from_settings(
@@ -377,6 +393,7 @@ class RAGService:
         llm_client: BaseLLMClient | None = None,
         embedding_service: BaseEmbeddingService | None = None,
         vector_store: ChromaVectorStore | None = None,
+        enable_llm_verification: bool = True,
     ) -> RAGService:
         """Build a `RAGService` wired from typed application `Settings`."""
         active_retrieval = retrieval_service or RetrievalService.from_settings(
@@ -389,6 +406,7 @@ class RAGService:
             retrieval_service=active_retrieval,
             llm_client=active_llm,
             cache_size=settings.query_cache_size,
+            enable_llm_verification=enable_llm_verification,
         )
 
     def clear_cache(self) -> None:
@@ -399,6 +417,201 @@ class RAGService:
     def cache_entry_count(self) -> int:
         """Current number of cached query responses."""
         return len(self._cache)
+
+    def _extract_and_match_conditional_figures(
+        self,
+        *,
+        raw_query: str,
+        query_language: LanguageCode,
+        chunks: Sequence[RetrievedChunk],
+    ) -> ConditionalMatchResult | None:
+        """Extract structured `(condition, value, citation)` tuples and match deterministically."""
+        if not self.enable_llm_verification:
+            return None
+        if not query_needs_conditional_extraction(raw_query, chunks):
+            return None
+
+        ext_sys, ext_user = build_tuple_extraction_prompt(
+            raw_query=raw_query,
+            query_language=query_language,
+            chunks=chunks,
+        )
+        try:
+            raw_json = self.llm_client.generate(
+                system_instruction=ext_sys,
+                user_prompt=ext_user,
+            )
+        except LLMGenerationError as exc:
+            logger.warning(
+                "Structured tuple extraction skipped due to provider error (%s).",
+                type(exc).__name__,
+            )
+            return None
+
+        validated_tuples = parse_and_validate_tuples(raw_json, chunks)
+        if not validated_tuples:
+            return None
+
+        match_result = match_conditional_figures(
+            raw_query=raw_query,
+            tuples=validated_tuples,
+        )
+        if not match_result.matched_tuples:
+            return None
+        return match_result
+
+    def _run_llm_verification(
+        self,
+        *,
+        raw_query: str,
+        query_language: LanguageCode,
+        chunks: Sequence[RetrievedChunk],
+        draft_answer: str,
+        extracted_figures: Sequence[str],
+    ) -> LLMVerificationVerdict:
+        """Run the Layer 2 structured LLM condition-and-figure audit safely."""
+        verify_sys, verify_user = build_verification_prompt(
+            raw_query=raw_query,
+            query_language=query_language,
+            chunks=chunks,
+            draft_answer=draft_answer,
+            extracted_figures=extracted_figures,
+        )
+        try:
+            raw_verdict = self.llm_client.generate(
+                system_instruction=verify_sys,
+                user_prompt=verify_user,
+            )
+        except LLMGenerationError as exc:
+            logger.warning(
+                "Post-generation LLM verification skipped due to provider error (%s).",
+                type(exc).__name__,
+            )
+            return LLMVerificationVerdict(status="unknown")
+        return parse_verification_verdict(raw_verdict)
+
+    def _verify_and_correct_answer(
+        self,
+        *,
+        draft_answer: str,
+        raw_query: str,
+        query_language: LanguageCode,
+        chunks: Sequence[RetrievedChunk],
+        match_result: ConditionalMatchResult | None = None,
+    ) -> tuple[str, bool]:
+        """Verify answer figures/conditions against chunks; regenerate once or fall back safely."""
+        expected_vals = match_result.expected_values if match_result is not None else ()
+        forbidden_vals = match_result.forbidden_values if match_result is not None else ()
+
+        report = verify_answer_figures(
+            answer=draft_answer,
+            raw_query=raw_query,
+            chunks=chunks,
+            expected_values=expected_vals,
+            forbidden_values=forbidden_vals,
+        )
+        issues = list(report.issues)
+        llm_flagged = False
+
+        # When answer was NOT already constrained by matched structured tuples, run Layer 2
+        # LLM condition verification if competing unused chunk figures exist.
+        if (
+            not issues
+            and match_result is None
+            and self.enable_llm_verification
+            and report.has_competing_chunk_figures
+        ):
+            verdict = self._run_llm_verification(
+                raw_query=raw_query,
+                query_language=query_language,
+                chunks=chunks,
+                draft_answer=draft_answer,
+                extracted_figures=report.answer_numbers,
+            )
+            if verdict.status == "fail":
+                llm_flagged = True
+                issues.append(verdict.reason)
+
+        if not issues:
+            return draft_answer, True
+
+        logger.warning(
+            "Post-generation verification flagged %d issue(s) (llm_flagged=%s); regenerating once.",
+            len(issues),
+            llm_flagged,
+        )
+
+        regen_sys, regen_user = build_regeneration_prompt(
+            raw_query=raw_query,
+            query_language=query_language,
+            chunks=chunks,
+            previous_draft=draft_answer,
+            issues=issues,
+            match_result=match_result,
+        )
+        try:
+            raw_regen = self.llm_client.generate(
+                system_instruction=regen_sys,
+                user_prompt=regen_user,
+            ).strip()
+        except LLMGenerationError as exc:
+            logger.warning(
+                "Corrective regeneration failed (%s); returning safe fallback.",
+                type(exc).__name__,
+            )
+            return build_unverified_figures_fallback(query_language), False
+
+        regen_answer = strip_markdown_formatting(raw_regen)
+        if not regen_answer:
+            logger.warning("Corrective regeneration returned empty text; returning safe fallback.")
+            return build_unverified_figures_fallback(query_language), False
+
+        if llm_flagged and regen_answer == draft_answer:
+            logger.warning(
+                "Corrective regeneration repeated the rejected draft verbatim; "
+                "returning safe fallback."
+            )
+            return build_unverified_figures_fallback(query_language), False
+
+        regen_report = verify_answer_figures(
+            answer=regen_answer,
+            raw_query=raw_query,
+            chunks=chunks,
+            expected_values=expected_vals,
+            forbidden_values=forbidden_vals,
+        )
+        if not regen_report.passed:
+            logger.warning(
+                "Regenerated answer still failed deterministic verification (%d issue(s)); "
+                "returning safe fallback.",
+                len(regen_report.issues),
+            )
+            return build_unverified_figures_fallback(query_language), False
+
+        # If regeneration ran without structured matched tuples (e.g., Layer 1 or Layer 2 fallback),
+        # run one final Layer 2 audit when competing chunk figures are present.
+        should_recheck_llm = (
+            match_result is None
+            and self.enable_llm_verification
+            and regen_report.has_competing_chunk_figures
+            and (not llm_flagged or set(regen_report.answer_numbers) == set(report.answer_numbers))
+        )
+        if should_recheck_llm:
+            final_verdict = self._run_llm_verification(
+                raw_query=raw_query,
+                query_language=query_language,
+                chunks=chunks,
+                draft_answer=regen_answer,
+                extracted_figures=regen_report.answer_numbers,
+            )
+            if final_verdict.status == "fail":
+                logger.warning(
+                    "Regenerated answer failed final LLM condition verification; "
+                    "returning safe fallback."
+                )
+                return build_unverified_figures_fallback(query_language), False
+
+        return regen_answer, True
 
     def answer_query(
         self,
@@ -438,28 +651,52 @@ class RAGService:
             self._cache.set(cache_key, fallback)
             return fallback
 
-        system_instruction, user_prompt = build_grounded_prompt(
+        match_result = self._extract_and_match_conditional_figures(
             raw_query=retrieval.raw_query,
             query_language=retrieval.query_language,
             chunks=retrieval.chunks,
         )
+
+        if match_result is not None and match_result.matched_tuples:
+            system_instruction, user_prompt = build_constrained_answer_prompt(
+                raw_query=retrieval.raw_query,
+                query_language=retrieval.query_language,
+                chunks=retrieval.chunks,
+                match_result=match_result,
+            )
+        else:
+            system_instruction, user_prompt = build_grounded_prompt(
+                raw_query=retrieval.raw_query,
+                query_language=retrieval.query_language,
+                chunks=retrieval.chunks,
+            )
+
         raw_answer = self.llm_client.generate(
             system_instruction=system_instruction,
             user_prompt=user_prompt,
         ).strip()
-        answer = strip_markdown_formatting(raw_answer)
-        if not answer:
+        draft_answer = strip_markdown_formatting(raw_answer)
+        if not draft_answer:
             raise LLMGenerationError("The language model returned an empty response.")
 
+        final_answer, is_grounded = self._verify_and_correct_answer(
+            draft_answer=draft_answer,
+            raw_query=retrieval.raw_query,
+            query_language=retrieval.query_language,
+            chunks=retrieval.chunks,
+            match_result=match_result,
+        )
+
         response = QueryResponse(
-            answer=answer,
+            answer=final_answer,
             citations=build_citations(
                 retrieval.chunks,
                 max_snippet_chars=self.max_snippet_chars,
             ),
             language=retrieval.query_language,
-            grounded=True,
+            grounded=is_grounded,
             cached=False,
         )
-        self._cache.set(cache_key, response)
+        if is_grounded:
+            self._cache.set(cache_key, response)
         return response

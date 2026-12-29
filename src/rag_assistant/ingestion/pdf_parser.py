@@ -38,23 +38,45 @@ _LIGATURE_EDGE_TOL = 0.5
 _RTL_SPACE_GAP_RATIO = 0.12
 _LTR_SPACE_GAP_RATIO = 0.18
 _MIN_SPACE_GAP_PT = 1.0
+_TERMINAL_SENTENCE_PUNCT: frozenset[str] = frozenset(".؟!")
+_NON_TERMINAL_BLOCK_END_PUNCT: frozenset[str] = frozenset(".؟!:")
 
 _GlyphItem = tuple[str, tuple[float, float, float, float], float]
+_ExtractedLine = tuple[str, tuple[float, float, float, float], bool, bool]
 
 
 def _is_combining_or_format(ch: str) -> bool:
     return bool(ch) and unicodedata.category(ch) in ("Mn", "Me", "Cf")
 
 
-def _extract_line_from_rawdict(line: dict[str, Any]) -> str:
-    """Reconstruct a single PDF line from `rawdict` glyph geometry with RTL/LTR fidelity.
+def _is_arabic_letter(ch: str) -> bool:
+    """Return True for Arabic base letters and Arabic Presentation Form glyphs."""
+    if not ch:
+        return False
+    if ch in _ARABIC_BASE_LETTERS:
+        return True
+    cp = ord(ch)
+    return 0x066E <= cp <= 0x06D3 or 0xFB50 <= cp <= 0xFDFF or 0xFE70 <= cp <= 0xFEFC
 
-    Handles common Arabic publishing PDF quirks (such as InDesign/Linotype books) without
-    altering standard English, bilingual, or `/ActualText` PDFs:
+
+def _extract_line_from_rawdict(line: dict[str, Any]) -> str:
+    """Reconstruct a single PDF line from `rawdict` glyph geometry with RTL/LTR fidelity."""
+    text, _, _ = _extract_line_with_meta(line)
+    return text
+
+
+def _extract_line_with_meta(line: dict[str, Any]) -> tuple[str, bool, bool]:
+    """Reconstruct a single PDF line and return `(text, is_rtl, runs_reordered)`.
+
+    Handles common Arabic publishing PDF quirks (InDesign/Linotype books and ReportLab /
+    python-bidi visual-order PDFs) without altering standard English, bilingual, or
+    `/ActualText` PDFs:
     1. Reconstructs missing inter-word spaces encoded solely via horizontal coordinate jumps.
     2. Reverses visual-order multi-letter Arabic ligatures where `ToUnicode` emits zero-width
        Arabic base letter(s) sharing the right edge of the immediately following Arabic letter.
-    3. Reorders digit (and embedded Latin) runs stored right-to-left on RTL lines back into
+    3. Reorders visual-LTR directional runs on RTL lines back into right-to-left reading order
+       using glyph `x` coordinates (no-op when runs are already in RTL order).
+    4. Reorders digit (and embedded Latin) runs stored right-to-left on RTL lines back into
        left-to-right reading order based on glyph `x0` coordinates.
     """
     items: list[_GlyphItem] = []
@@ -74,7 +96,7 @@ def _extract_line_from_rawdict(line: dict[str, Any]) -> str:
             items.append((ch, bbox, size))
 
     if not items:
-        return ""
+        return "", False, False
 
     # Lines emitted via /ActualText or single-origin dummy glyphs share one x0 coordinate;
     # return stream order directly without geometric interference.
@@ -84,7 +106,7 @@ def _extract_line_from_rawdict(line: dict[str, Any]) -> str:
         if not ch.isspace() and (bbox[2] - bbox[0]) > _ZERO_WIDTH_EPS
     }
     if len(distinct_x0) <= 1:
-        return "".join(ch for ch, _, _ in items)
+        return "".join(ch for ch, _, _ in items), False, False
 
     # Determine dominant horizontal flow direction along the line.
     rtl_steps = 0
@@ -101,12 +123,123 @@ def _extract_line_from_rawdict(line: dict[str, Any]) -> str:
         last_x0 = bbox[0]
 
     is_rtl = rtl_steps > ltr_steps and rtl_steps >= 2
+    runs_reordered = False
 
     if is_rtl:
         items = _fix_rtl_visual_ligatures(items)
+        items, runs_reordered = _reorder_rtl_visual_runs(items)
         items = _fix_rtl_reversed_ltr_runs(items)
 
-    return _emit_line_with_geometric_spaces(items, is_rtl=is_rtl)
+    return _emit_line_with_geometric_spaces(items, is_rtl=is_rtl), is_rtl, runs_reordered
+
+
+def _glyph_run_kind(ch: str) -> str:
+    if ch in _DIGIT_CHARS or ch in _LATIN_LETTERS:
+        return "ltr"
+    if _is_arabic_letter(ch) or _is_combining_or_format(ch):
+        return "rtl"
+    if ch.isspace():
+        return "space"
+    return "punct"
+
+
+def _reorder_rtl_visual_runs(items: list[_GlyphItem]) -> tuple[list[_GlyphItem], bool]:
+    """Reorder RTL line segments emitted in visual left-to-right order back to right-to-left.
+
+    Some PDF generators (e.g., ReportLab with `python-bidi`) emit each Arabic run right-to-left
+    internally while emitting runs across the line from left to right (`[left_run, 25, right_run]`).
+    Splitting on script-class boundaries and rightward x jumps and sorting runs by descending `x1`
+    restores logical reading order while acting as a no-op on already-logical RTL lines.
+    """
+    if len(items) < 2:
+        return items, False
+
+    runs: list[list[_GlyphItem]] = []
+    cur: list[_GlyphItem] = []
+    cur_kind: str | None = None
+    last_x0: float | None = None
+
+    for idx, item in enumerate(items):
+        ch, bbox, _ = item
+        kind = _glyph_run_kind(ch)
+        width = bbox[2] - bbox[0]
+
+        # Keep internal numeric separators (.,/) attached to an active LTR digit run.
+        if (
+            kind == "punct"
+            and ch in _NUMERIC_SEPARATORS
+            and cur_kind == "ltr"
+            and idx + 1 < len(items)
+            and items[idx + 1][0] in _DIGIT_CHARS
+        ):
+            kind = "ltr"
+
+        if not cur:
+            cur = [item]
+            cur_kind = None if kind == "space" else kind
+            if width > _ZERO_WIDTH_EPS and kind != "space":
+                last_x0 = bbox[0]
+            continue
+
+        start_new = False
+        if kind != "space":
+            if cur_kind is not None and kind != cur_kind:
+                # Keep punctuation attached to an active RTL run when it continues leftward
+                # (normal RTL trailing punctuation); split on LTR transitions or rightward jumps.
+                if (
+                    cur_kind == "rtl"
+                    and kind == "punct"
+                    and last_x0 is not None
+                    and bbox[0] <= last_x0 + 1.0
+                ):
+                    kind = "rtl"
+                else:
+                    start_new = True
+            elif (
+                cur_kind == "rtl"
+                and width > _ZERO_WIDTH_EPS
+                and last_x0 is not None
+                and bbox[0] > last_x0 + 1.0
+            ):
+                # Inside a contiguous RTL run, x0 moves leftward; a rightward jump starts a new run.
+                start_new = True
+
+        if start_new:
+            runs.append(cur)
+            cur = [item]
+            cur_kind = None if kind == "space" else kind
+            last_x0 = bbox[0] if (width > _ZERO_WIDTH_EPS and kind != "space") else None
+        else:
+            cur.append(item)
+            if kind != "space":
+                if cur_kind is None:
+                    cur_kind = kind
+                if width > _ZERO_WIDTH_EPS:
+                    last_x0 = bbox[0]
+
+    if cur:
+        runs.append(cur)
+
+    if len(runs) < 2:
+        return items, False
+
+    def _run_right_x(run: list[_GlyphItem]) -> float:
+        xs = [g[1][2] for g in run if not g[0].isspace() and (g[1][2] - g[1][0]) > _ZERO_WIDTH_EPS]
+        if xs:
+            return max(xs)
+        return max(g[1][2] for g in run)
+
+    run_xs = [_run_right_x(r) for r in runs]
+    asc_steps = sum(1 for a, b in zip(run_xs, run_xs[1:], strict=False) if b > a + 1.0)
+    desc_steps = sum(1 for a, b in zip(run_xs, run_xs[1:], strict=False) if b < a - 1.0)
+    if asc_steps <= desc_steps:
+        return items, False
+
+    ordered_runs = sorted(runs, key=_run_right_x, reverse=True)
+    flattened: list[_GlyphItem] = []
+    for r in ordered_runs:
+        flattened.extend(r)
+    return flattened, True
 
 
 def _fix_rtl_visual_ligatures(items: list[_GlyphItem]) -> list[_GlyphItem]:
@@ -238,9 +371,16 @@ def _emit_line_with_geometric_spaces(items: list[_GlyphItem], *, is_rtl: bool) -
             run = items[i:j]
             run_x0 = min(r[1][0] for r in run)
             run_x1 = max(r[1][2] for r in run)
-            if not prev_was_space and prev_left is not None:
-                gap = prev_left - run_x1
-                if gap >= max(_MIN_SPACE_GAP_PT, _RTL_SPACE_GAP_RATIO * min(prev_size, size)):
+            if not prev_was_space:
+                prev_char = out[-1][-1] if out and out[-1] else ""
+                needs_script_space = _is_arabic_letter(prev_char)
+                if prev_left is not None:
+                    gap = prev_left - run_x1
+                    if needs_script_space or gap >= max(
+                        _MIN_SPACE_GAP_PT, _RTL_SPACE_GAP_RATIO * min(prev_size, size)
+                    ):
+                        out.append(" ")
+                elif needs_script_space:
                     out.append(" ")
             out.append("".join(r[0] for r in run))
             prev_left = run_x0
@@ -258,14 +398,17 @@ def _emit_line_with_geometric_spaces(items: list[_GlyphItem], *, is_rtl: bool) -
 
         if not prev_was_space and prev_left is not None and prev_right is not None:
             ref_size = min(prev_size, size)
+            prev_char = out[-1][-1] if out and out[-1] else ""
             if is_rtl:
                 gap = prev_left - bbox[2]
                 threshold = max(_MIN_SPACE_GAP_PT, _RTL_SPACE_GAP_RATIO * ref_size)
+                if gap >= threshold or (_is_arabic_letter(ch) and prev_char in _DIGIT_CHARS):
+                    out.append(" ")
             else:
                 gap = bbox[0] - prev_right
                 threshold = max(_MIN_SPACE_GAP_PT, _LTR_SPACE_GAP_RATIO * ref_size)
-            if gap >= threshold:
-                out.append(" ")
+                if gap >= threshold:
+                    out.append(" ")
 
         out.append(ch)
         prev_left = bbox[0]
@@ -277,6 +420,72 @@ def _emit_line_with_geometric_spaces(items: list[_GlyphItem], *, is_rtl: bool) -
     return "".join(out)
 
 
+def _maybe_fix_inverted_rtl_paragraphs(records: list[_ExtractedLine]) -> list[str]:
+    """Repair bottom-to-top inverted multi-line RTL paragraphs produced by visual-order PDFs.
+
+    Only activates on RTL-dominant pages where visual-LTR run reordering occurred (a reliable
+    fingerprint of visual-order PDF builders such as ReportLab + `python-bidi`). Within each
+    contiguous uniform-spacing RTL paragraph group, reverses line order only when the top line
+    ends with terminal punctuation (`.`/`؟`/`!`) while the shorter bottom line has none.
+    """
+    if len(records) < 2:
+        return [r[0] for r in records]
+
+    rtl_count = sum(1 for _, _, is_rtl, _ in records if is_rtl)
+    any_reordered = any(reordered for _, _, _, reordered in records)
+    if not any_reordered or rtl_count < 2 or rtl_count < len(records) / 2:
+        return [r[0] for r in records]
+
+    # Estimate normal intra-paragraph vertical line spacing from positive line-to-line steps.
+    positive_dys = [
+        records[i + 1][1][1] - records[i][1][1]
+        for i in range(len(records) - 1)
+        if 4.0 <= (records[i + 1][1][1] - records[i][1][1]) <= 40.0
+    ]
+    if not positive_dys:
+        return [r[0] for r in records]
+    sorted_dys = sorted(positive_dys)
+    median_dy = sorted_dys[len(sorted_dys) // 2]
+    para_break_dy = median_dy * 1.12
+
+    # Group contiguous RTL lines separated by normal intra-paragraph vertical spacing.
+    groups: list[list[_ExtractedLine]] = []
+    cur_group: list[_ExtractedLine] = []
+    for rec in records:
+        if not cur_group:
+            cur_group = [rec]
+            continue
+        prev = cur_group[-1]
+        dy = rec[1][1] - prev[1][1]
+        same_para = prev[2] and rec[2] and (0.0 <= dy <= para_break_dy)
+        if same_para:
+            cur_group.append(rec)
+        else:
+            groups.append(cur_group)
+            cur_group = [rec]
+    if cur_group:
+        groups.append(cur_group)
+
+    out_lines: list[str] = []
+    for grp in groups:
+        if len(grp) >= 2:
+            top_text = grp[0][0].rstrip()
+            bot_text = grp[-1][0].rstrip()
+            top_width = grp[0][1][2] - grp[0][1][0]
+            bot_width = grp[-1][1][2] - grp[-1][1][0]
+            is_inverted_para = (
+                bool(top_text)
+                and bool(bot_text)
+                and top_text[-1] in _TERMINAL_SENTENCE_PUNCT
+                and bot_text[-1] not in _NON_TERMINAL_BLOCK_END_PUNCT
+                and bot_width < top_width * 0.92
+            )
+            if is_inverted_para:
+                grp = list(reversed(grp))
+        out_lines.extend(rec[0] for rec in grp)
+    return out_lines
+
+
 def _extract_page_text(page: pymupdf.Page) -> str:
     """Extract page text using `rawdict` glyph geometry (preserving RTL logical order)."""
     plain_text = str(page.get_text("text", sort=False) or "")
@@ -284,15 +493,19 @@ def _extract_page_text(page: pymupdf.Page) -> str:
     if not isinstance(raw, dict):
         return plain_text
 
-    lines_out: list[str] = []
+    records: list[_ExtractedLine] = []
     for block in raw.get("blocks", []):
         if block.get("type") != 0:
             continue
         for line in block.get("lines", []):
-            line_text = _extract_line_from_rawdict(line).strip()
-            if line_text:
-                lines_out.append(line_text)
+            line_text, is_rtl, reordered = _extract_line_with_meta(line)
+            cleaned_line = line_text.strip()
+            if cleaned_line:
+                lb = line.get("bbox", (0.0, 0.0, 0.0, 0.0))
+                bbox = (float(lb[0]), float(lb[1]), float(lb[2]), float(lb[3]))
+                records.append((cleaned_line, bbox, is_rtl, reordered))
 
+    lines_out = _maybe_fix_inverted_rtl_paragraphs(records)
     geo_text = "\n".join(lines_out)
     # Guard against MuPDF rawdict truncating text on null/unmapped /ActualText spans.
     if len(plain_text.strip()) > 0 and len(geo_text) < len(plain_text.strip()) * 0.5:

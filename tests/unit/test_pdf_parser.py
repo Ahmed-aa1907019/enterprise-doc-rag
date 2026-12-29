@@ -9,7 +9,11 @@ import pytest
 
 from rag_assistant.ingestion.base import DocumentParseError
 from rag_assistant.ingestion.normalizer import normalize_display_text
-from rag_assistant.ingestion.pdf_parser import PyMuPDFParser, _extract_line_from_rawdict
+from rag_assistant.ingestion.pdf_parser import (
+    PyMuPDFParser,
+    _extract_line_from_rawdict,
+    _maybe_fix_inverted_rtl_paragraphs,
+)
 
 
 class FakeOCRAdapter:
@@ -247,3 +251,57 @@ def test_rawdict_preserves_ltr_english_and_already_ordered_rtl_digits() -> None:
         ]
     }
     assert _extract_line_from_rawdict(rtl_ltr_digits) == "المادة ١٥"
+
+
+def test_rawdict_reorders_visual_ltr_rtl_runs_with_presentation_forms_and_digits() -> None:
+    """Visual-LTR RTL runs (e.g. ReportLab/python-bidi) reorder right-to-left cleanly."""
+    # Emits: [left run ' يوما' (x=210..240), '28' (x=240..256), right run 'الحد' (x=256..290)]
+    # using Arabic Presentation Form glyphs.
+    line = {
+        "spans": [
+            {
+                "size": 12.0,
+                "chars": [
+                    # Leftmost run: "يوما" flowing RTL within itself (x=236 -> 212)
+                    {"c": "ﻳ", "bbox": (232.0, 100.0, 238.0, 112.0)},
+                    {"c": "ﻮ", "bbox": (226.0, 100.0, 232.0, 112.0)},
+                    {"c": "ﻣ", "bbox": (220.0, 100.0, 226.0, 112.0)},
+                    {"c": "ﺎ", "bbox": (214.0, 100.0, 220.0, 112.0)},
+                    # Middle digit run "28" (x=242..256)
+                    {"c": "2", "bbox": (242.0, 100.0, 249.0, 112.0)},
+                    {"c": "8", "bbox": (249.0, 100.0, 256.0, 112.0)},
+                    # Rightmost run: "الحد" flowing RTL within itself (x=284 -> 260)
+                    {"c": "ﺍ", "bbox": (280.0, 100.0, 286.0, 112.0)},
+                    {"c": "ﻟ", "bbox": (274.0, 100.0, 280.0, 112.0)},
+                    {"c": "ﺤ", "bbox": (268.0, 100.0, 274.0, 112.0)},
+                    {"c": "ﺪ", "bbox": (262.0, 100.0, 268.0, 112.0)},
+                ],
+            }
+        ]
+    }
+    extracted = normalize_display_text(_extract_line_from_rawdict(line))
+    assert extracted == "الحد 28 يوما"
+
+
+def test_inverted_rtl_paragraph_lines_are_reordered_only_when_visual_ltr_detected() -> None:
+    """Inverted RTL paragraphs flip top-to-bottom; normal RTL paragraphs stay untouched."""
+    inverted = [
+        ("نهاية الفقرة في السطر الأول.", (60.0, 80.0, 520.0, 96.0), True, True),
+        ("السطر الأوسط من الفقرة الطويلة", (70.0, 100.0, 520.0, 116.0), True, False),
+        ("بداية الفقرة", (380.0, 120.0, 520.0, 136.0), True, True),
+    ]
+    assert _maybe_fix_inverted_rtl_paragraphs(inverted) == [
+        "بداية الفقرة",
+        "السطر الأوسط من الفقرة الطويلة",
+        "نهاية الفقرة في السطر الأول.",
+    ]
+
+    # When no visual-LTR run reordering occurred on the page, normal paragraphs never flip.
+    normal = [
+        ("السطر الأول ينتهي بنقطة.", (60.0, 80.0, 520.0, 96.0), True, False),
+        ("سطر ثان قصير", (380.0, 100.0, 520.0, 116.0), True, False),
+    ]
+    assert _maybe_fix_inverted_rtl_paragraphs(normal) == [
+        "السطر الأول ينتهي بنقطة.",
+        "سطر ثان قصير",
+    ]
