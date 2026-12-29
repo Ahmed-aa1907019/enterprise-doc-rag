@@ -32,7 +32,7 @@ def test_health_endpoint_returns_expected_metadata(tmp_path: Path) -> None:
         "app_name": settings.app_name,
         "version": __version__,
         "environment": "test",
-        "llm_model": "gemini-2.5-flash",
+        "llm_model": "gemini-3.5-flash-lite",
         "llm_configured": True,
         "embedding_model": "intfloat/multilingual-e5-small",
         "chroma_persist_dir": str(tmp_path / "chroma"),

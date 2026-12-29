@@ -18,10 +18,22 @@ _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]")
 # (Unicode replacement character U+FFFD and Private Use Area U+E000-U+F8FF).
 _UNMAPPED_GLYPH_RE = re.compile(r"[\uFFFD\uE000-\uF8FF]")
 
-# NFKC decomposes spacing Arabic shadda/diacritic presentation forms (e.g. U+FC60, U+FE7C) into
-# a literal ASCII space followed by combining marks, splitting Arabic words mid-word
-# (e.g. "المَادﱠةُ" -> "المَاد َّةُ"). Reattach those combining marks to the preceding Arabic letter.
-_ARABIC_SPACED_DIACRITIC_RE = re.compile(
+# Spacing Arabic presentation-form diacritics (U+FC5E-U+FC63 shadda ligatures and
+# U+FE70-U+FE7F spacing harakat) decompose under NFKC into an ASCII space + combining
+# marks, which would split Arabic words mid-word (e.g. "المَادﱠةُ" -> "المَاد َّةُ").
+# Map them directly to their combining marks before NFKC so no spurious space is injected.
+_SPACING_ARABIC_DIACRITIC_MAP = str.maketrans(
+    {
+        chr(cp): dec[1:]
+        for cp in (*range(0xFC5E, 0xFC64), *range(0xFE70, 0xFE80))
+        if (dec := unicodedata.normalize("NFKC", chr(cp))).startswith(" ") and len(dec) > 1
+    }
+)
+
+# Some Arabic PDF typesetters (e.g. InDesign/Linotype) emit a literal space *before* a
+# word-final combining diacritic ("ذائع َالصِّيت"). Move the combining mark(s) back onto
+# the preceding Arabic letter while preserving the inter-word space after the diacritic.
+_SPACE_BEFORE_COMBINING_ARABIC_RE = re.compile(
     r"(?<=[\u0621-\u064A\u066E-\u06D3]) +([\u064B-\u065F\u0670]+)"
 )
 
@@ -102,14 +114,15 @@ def normalize_display_text(text: str) -> str:
     if not text:
         return ""
 
-    cleaned = unicodedata.normalize("NFKC", text)
+    cleaned = text.translate(_SPACING_ARABIC_DIACRITIC_MAP)
+    cleaned = unicodedata.normalize("NFKC", cleaned)
     cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
     # Rejoin line-wrapped soft hyphens and convert inline soft hyphens to standard '-'.
     cleaned = cleaned.replace("\u00ad\n", "").replace("\u00ad", "-")
     cleaned = _ZERO_WIDTH_AND_BIDI_RE.sub("", cleaned)
     cleaned = _CONTROL_CHARS_RE.sub("", cleaned)
     cleaned = _UNMAPPED_GLYPH_RE.sub("", cleaned)
-    cleaned = _ARABIC_SPACED_DIACRITIC_RE.sub(r"\1", cleaned)
+    cleaned = _SPACE_BEFORE_COMBINING_ARABIC_RE.sub(r"\1 ", cleaned)
 
     lines = [_HORIZONTAL_WS_RE.sub(" ", line).strip() for line in cleaned.split("\n")]
     cleaned = "\n".join(lines)

@@ -56,6 +56,10 @@ class Citation(BaseModel):
         ...,
         description="Excerpt of raw display text (never over-normalized search text).",
     )
+    full_text: str | None = Field(
+        default=None,
+        description="Full raw display text of the cited chunk for expandable UI inspection.",
+    )
     score: float = Field(
         ...,
         ge=0.0,

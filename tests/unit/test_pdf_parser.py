@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from rag_assistant.ingestion.base import DocumentParseError
-from rag_assistant.ingestion.pdf_parser import PyMuPDFParser
+from rag_assistant.ingestion.normalizer import normalize_display_text
+from rag_assistant.ingestion.pdf_parser import PyMuPDFParser, _extract_line_from_rawdict
 
 
 class FakeOCRAdapter:
@@ -163,3 +164,86 @@ def test_parser_rejects_excessive_page_count_and_extracted_text_bombs(
     large_text_pdf = pdf_factory(["A" * 500, "B" * 500])
     with pytest.raises(DocumentParseError, match="maximum extracted text limit"):
         PyMuPDFParser(max_extracted_chars=600).parse(large_text_pdf, filename="bomb.pdf")
+
+
+def test_rawdict_reconstructs_glued_rtl_words_ligatures_and_reversed_digits() -> None:
+    """Synthetic Hindawi/Linotype rawdict line must recover spaces, ligatures, and digits."""
+    # Simulates an RTL line with:
+    # - visual-order 2-letter ligature ('ر' w=0 + 'ي' w>0 -> 'ير') in "فيرنون" and "شهير"
+    # - missing space glyphs encoded only via +3.6 pt horizontal jumps
+    # - reversed Arabic-Indic year digits ('٨','٢','٩','١' decreasing x0 -> '١٩٢٨')
+    line = {
+        "spans": [
+            {
+                "size": 13.0,
+                "chars": [
+                    # "فيرنون" with visual-order ('ر', w=0) + ('ي', w>0)
+                    {"c": "ﻓ", "bbox": (390.9, 100.0, 395.7, 113.0)},
+                    {"c": "ر", "bbox": (390.9, 100.0, 390.9, 113.0)},
+                    {"c": "ي", "bbox": (383.6, 100.0, 390.9, 113.0)},
+                    {"c": "ﻧ", "bbox": (380.2, 100.0, 384.3, 113.0)},
+                    {"c": "ﻮ", "bbox": (375.1, 100.0, 380.2, 113.0)},
+                    {"c": "ن", "bbox": (368.7, 100.0, 375.4, 113.0)},
+                    # +3.6 pt jump (no space glyph) -> "لودر"
+                    {"c": "ﻟ", "bbox": (361.6, 100.0, 365.1, 113.0)},
+                    {"c": "ﻮ", "bbox": (356.5, 100.0, 361.6, 113.0)},
+                    {"c": "د", "bbox": (352.5, 100.0, 357.4, 113.0)},
+                    {"c": "ر", "bbox": (347.1, 100.0, 352.5, 113.0)},
+                    # +3.7 pt jump (no space glyph) -> "شهير" with visual-order ('ر','ي')
+                    {"c": "ﺷ", "bbox": (335.1, 100.0, 343.4, 113.0)},
+                    {"c": "ﻬ", "bbox": (329.9, 100.0, 335.1, 113.0)},
+                    {"c": "ر", "bbox": (329.9, 100.0, 329.9, 113.0)},
+                    {"c": "ي", "bbox": (322.6, 100.0, 329.9, 113.0)},
+                    # +3.6 pt jump -> reversed Arabic-Indic year "٨٢٩١" -> "١٩٢٨"
+                    {"c": "٨", "bbox": (312.8, 100.0, 319.0, 113.0)},
+                    {"c": "٢", "bbox": (306.6, 100.0, 312.8, 113.0)},
+                    {"c": "٩", "bbox": (300.4, 100.0, 306.6, 113.0)},
+                    {"c": "١", "bbox": (294.2, 100.0, 300.4, 113.0)},
+                ],
+            }
+        ]
+    }
+
+    extracted = normalize_display_text(_extract_line_from_rawdict(line))
+    assert extracted == "فيرنون لودر شهير ١٩٢٨"
+
+
+def test_rawdict_preserves_ltr_english_and_already_ordered_rtl_digits() -> None:
+    """LTR English lines and RTL lines with already-LTR digits must not be corrupted."""
+    ltr_line = {
+        "spans": [
+            {
+                "size": 12.0,
+                "chars": [
+                    {"c": "A", "bbox": (50.0, 100.0, 58.0, 112.0)},
+                    {"c": "r", "bbox": (58.0, 100.0, 62.0, 112.0)},
+                    {"c": "t", "bbox": (62.0, 100.0, 66.0, 112.0)},
+                    # +3.5 pt jump (missing space) -> "15"
+                    {"c": "1", "bbox": (69.5, 100.0, 75.5, 112.0)},
+                    {"c": "5", "bbox": (75.5, 100.0, 81.5, 112.0)},
+                ],
+            }
+        ]
+    }
+    assert _extract_line_from_rawdict(ltr_line) == "Art 15"
+
+    rtl_ltr_digits = {
+        "spans": [
+            {
+                "size": 12.0,
+                "chars": [
+                    {"c": "ا", "bbox": (300.0, 100.0, 303.0, 112.0)},
+                    {"c": "ل", "bbox": (296.0, 100.0, 300.0, 112.0)},
+                    {"c": "م", "bbox": (290.0, 100.0, 296.0, 112.0)},
+                    {"c": "ا", "bbox": (287.0, 100.0, 290.0, 112.0)},
+                    {"c": "د", "bbox": (282.0, 100.0, 287.0, 112.0)},
+                    {"c": "ة", "bbox": (277.0, 100.0, 282.0, 112.0)},
+                    {"c": " ", "bbox": (274.0, 100.0, 277.0, 112.0)},
+                    # Already left-to-right x0: '١' (262) before '٥' (268)
+                    {"c": "١", "bbox": (262.0, 100.0, 268.0, 112.0)},
+                    {"c": "٥", "bbox": (268.0, 100.0, 274.0, 112.0)},
+                ],
+            }
+        ]
+    }
+    assert _extract_line_from_rawdict(rtl_ltr_digits) == "المادة ١٥"

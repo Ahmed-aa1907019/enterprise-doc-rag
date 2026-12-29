@@ -14,11 +14,13 @@ def test_default_settings_values() -> None:
     """Settings should initialize cleanly with safe defaults even without `.env`."""
     settings = Settings(_env_file=None)
 
-    assert settings.gemini_model == "gemini-2.5-flash"
+    assert settings.gemini_model == "gemini-3.5-flash-lite"
     assert settings.embedding_model == "intfloat/multilingual-e5-small"
     assert settings.chunk_size == 800
     assert settings.chunk_overlap == 150
     assert settings.max_upload_bytes == 25 * 1024 * 1024
+    assert settings.max_pdf_pages == 1000
+    assert settings.max_extracted_chars == 5_000_000
     assert settings.default_top_k == 5
     assert settings.max_top_k == 20
     assert settings.max_query_length == 2000

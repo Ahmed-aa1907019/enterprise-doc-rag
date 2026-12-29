@@ -80,3 +80,14 @@ def test_unmapped_glyph_stats_and_cleanup_for_broken_tounicode_maps() -> None:
     assert ratio > 0.70
     assert normalize_display_text(garbled) == "ok"
     assert unmapped_glyph_stats("clean text") == (0, 0.0)
+
+
+def test_normalize_reattaches_word_final_diacritic_without_gluing_next_word() -> None:
+    """Literal PDF spaces emitted before a word-final diacritic must stay as word boundaries."""
+    raw = "ذائع \u064eالصِّيت ومثالاً \u064bلكُتَّاب وحفاوة \u064bمن قِبل النقاد"
+    display = normalize_display_text(raw)
+
+    assert "ذائعَ الصِّيت" in display
+    assert "حفاوةً من" in display
+    assert "ذائعَالصِّيت" not in display
+    assert "حفاوةًمن" not in display

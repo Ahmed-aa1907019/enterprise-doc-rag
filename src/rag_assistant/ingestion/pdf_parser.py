@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import unicodedata
+from typing import Any
 
 import pymupdf
 
@@ -21,8 +23,281 @@ _PDF_MAGIC_HEADER = b"%PDF-"
 _PDF_HEADER_SCAN_BYTES = 1024
 _MIN_UNMAPPED_GLYPHS_FOR_WARNING = 3
 _BROKEN_ENCODING_RATIO_THRESHOLD = 0.20
-_DEFAULT_MAX_PAGES = 200
-_DEFAULT_MAX_EXTRACTED_CHARS = 2_000_000
+_DEFAULT_MAX_PAGES = 1000
+_DEFAULT_MAX_EXTRACTED_CHARS = 5_000_000
+
+_ARABIC_BASE_LETTERS: frozenset[str] = frozenset(
+    {chr(cp) for cp in range(0x0621, 0x064B)}
+    | {"\u0671", "\u067e", "\u0686", "\u0698", "\u06a9", "\u06af", "\u06cc"}
+)
+_DIGIT_CHARS: frozenset[str] = frozenset("0123456789٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹")
+_NUMERIC_SEPARATORS: frozenset[str] = frozenset(".,/")
+_LATIN_LETTERS: frozenset[str] = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+_ZERO_WIDTH_EPS = 0.05
+_LIGATURE_EDGE_TOL = 0.5
+_RTL_SPACE_GAP_RATIO = 0.12
+_LTR_SPACE_GAP_RATIO = 0.18
+_MIN_SPACE_GAP_PT = 1.0
+
+_GlyphItem = tuple[str, tuple[float, float, float, float], float]
+
+
+def _is_combining_or_format(ch: str) -> bool:
+    return bool(ch) and unicodedata.category(ch) in ("Mn", "Me", "Cf")
+
+
+def _extract_line_from_rawdict(line: dict[str, Any]) -> str:
+    """Reconstruct a single PDF line from `rawdict` glyph geometry with RTL/LTR fidelity.
+
+    Handles common Arabic publishing PDF quirks (such as InDesign/Linotype books) without
+    altering standard English, bilingual, or `/ActualText` PDFs:
+    1. Reconstructs missing inter-word spaces encoded solely via horizontal coordinate jumps.
+    2. Reverses visual-order multi-letter Arabic ligatures where `ToUnicode` emits zero-width
+       Arabic base letter(s) sharing the right edge of the immediately following Arabic letter.
+    3. Reorders digit (and embedded Latin) runs stored right-to-left on RTL lines back into
+       left-to-right reading order based on glyph `x0` coordinates.
+    """
+    items: list[_GlyphItem] = []
+    for span in line.get("spans", []):
+        size = float(span.get("size", 12.0) or 12.0)
+        for ch_info in span.get("chars", []):
+            ch = ch_info.get("c", "")
+            if not ch:
+                continue
+            raw_bbox = ch_info.get("bbox", (0.0, 0.0, 0.0, 0.0))
+            bbox = (
+                float(raw_bbox[0]),
+                float(raw_bbox[1]),
+                float(raw_bbox[2]),
+                float(raw_bbox[3]),
+            )
+            items.append((ch, bbox, size))
+
+    if not items:
+        return ""
+
+    # Lines emitted via /ActualText or single-origin dummy glyphs share one x0 coordinate;
+    # return stream order directly without geometric interference.
+    distinct_x0 = {
+        round(bbox[0], 2)
+        for ch, bbox, _ in items
+        if not ch.isspace() and (bbox[2] - bbox[0]) > _ZERO_WIDTH_EPS
+    }
+    if len(distinct_x0) <= 1:
+        return "".join(ch for ch, _, _ in items)
+
+    # Determine dominant horizontal flow direction along the line.
+    rtl_steps = 0
+    ltr_steps = 0
+    last_x0: float | None = None
+    for ch, bbox, _ in items:
+        if ch.isspace() or (bbox[2] - bbox[0]) <= _ZERO_WIDTH_EPS:
+            continue
+        if last_x0 is not None:
+            if bbox[0] < last_x0 - 0.1:
+                rtl_steps += 1
+            elif bbox[0] > last_x0 + 0.1:
+                ltr_steps += 1
+        last_x0 = bbox[0]
+
+    is_rtl = rtl_steps > ltr_steps and rtl_steps >= 2
+
+    if is_rtl:
+        items = _fix_rtl_visual_ligatures(items)
+        items = _fix_rtl_reversed_ltr_runs(items)
+
+    return _emit_line_with_geometric_spaces(items, is_rtl=is_rtl)
+
+
+def _fix_rtl_visual_ligatures(items: list[_GlyphItem]) -> list[_GlyphItem]:
+    """Reverse visual-order multi-letter Arabic ligatures identified by zero-width prefix glyphs."""
+    fixed: list[_GlyphItem] = []
+    i = 0
+    n = len(items)
+
+    while i < n:
+        ch, bbox, size = items[i]
+        if ch in _ARABIC_BASE_LETTERS and (bbox[2] - bbox[0]) <= _ZERO_WIDTH_EPS:
+            j = i + 1
+            while (
+                j < n
+                and items[j][0] in _ARABIC_BASE_LETTERS
+                and (items[j][1][2] - items[j][1][0]) <= _ZERO_WIDTH_EPS
+                and abs(items[j][1][0] - bbox[0]) <= _LIGATURE_EDGE_TOL
+            ):
+                j += 1
+            if (
+                j < n
+                and items[j][0] in _ARABIC_BASE_LETTERS
+                and (items[j][1][2] - items[j][1][0]) > _ZERO_WIDTH_EPS
+                and abs(items[j][1][2] - bbox[0]) <= _LIGATURE_EDGE_TOL
+            ):
+                group = items[i : j + 1]
+                anchor_bbox = group[-1][1]
+                anchor_size = group[-1][2]
+                reversed_chars = [item[0] for item in reversed(group)]
+                for idx, rch in enumerate(reversed_chars):
+                    if idx == len(reversed_chars) - 1:
+                        fixed.append((rch, anchor_bbox, anchor_size))
+                    else:
+                        zero_bbox = (
+                            anchor_bbox[2],
+                            anchor_bbox[1],
+                            anchor_bbox[2],
+                            anchor_bbox[3],
+                        )
+                        fixed.append((rch, zero_bbox, anchor_size))
+                i = j + 1
+                continue
+
+        fixed.append((ch, bbox, size))
+        i += 1
+
+    return fixed
+
+
+def _scan_digit_run_end(items: list[_GlyphItem], start: int) -> int:
+    """Return exclusive end index of a contiguous digit run (including internal `.`/`,`/`/`)."""
+    n = len(items)
+    j = start + 1
+    while j < n:
+        ch_j = items[j][0]
+        if ch_j in _DIGIT_CHARS or (
+            ch_j in _NUMERIC_SEPARATORS and j + 1 < n and items[j + 1][0] in _DIGIT_CHARS
+        ):
+            j += 1
+        else:
+            break
+    return j
+
+
+def _fix_rtl_reversed_ltr_runs(items: list[_GlyphItem]) -> list[_GlyphItem]:
+    """Reorder digit and ASCII Latin runs that were emitted right-to-left on an RTL line."""
+    reordered: list[_GlyphItem] = []
+    i = 0
+    n = len(items)
+
+    while i < n:
+        ch = items[i][0]
+        if ch in _DIGIT_CHARS:
+            j = _scan_digit_run_end(items, i)
+            run = items[i:j]
+            if len(run) >= 2 and run[0][1][0] > run[-1][1][0] + 0.1:
+                run = list(reversed(run))
+            reordered.extend(run)
+            i = j
+            continue
+
+        if ch in _LATIN_LETTERS:
+            j = i + 1
+            while j < n and items[j][0] in _LATIN_LETTERS:
+                j += 1
+            run = items[i:j]
+            if len(run) >= 2 and run[0][1][0] > run[-1][1][0] + 0.1:
+                run = list(reversed(run))
+            reordered.extend(run)
+            i = j
+            continue
+
+        reordered.append(items[i])
+        i += 1
+
+    return reordered
+
+
+def _emit_line_with_geometric_spaces(items: list[_GlyphItem], *, is_rtl: bool) -> str:
+    """Emit line characters while inserting spaces across inter-word horizontal gaps."""
+    out: list[str] = []
+    prev_left: float | None = None
+    prev_right: float | None = None
+    prev_size = 12.0
+    prev_was_space = True
+
+    i = 0
+    n = len(items)
+    while i < n:
+        ch, bbox, size = items[i]
+        if ch.isspace():
+            if not prev_was_space:
+                out.append(" ")
+                prev_was_space = True
+            prev_left = None
+            prev_right = None
+            i += 1
+            continue
+
+        # Treat embedded LTR runs (digits / Latin words) on RTL lines as a single bbox unit
+        # so internal left-to-right character steps never trigger false inter-character spaces.
+        if is_rtl and (ch in _DIGIT_CHARS or ch in _LATIN_LETTERS):
+            if ch in _DIGIT_CHARS:
+                j = _scan_digit_run_end(items, i)
+            else:
+                j = i + 1
+                while j < n and items[j][0] in _LATIN_LETTERS:
+                    j += 1
+            run = items[i:j]
+            run_x0 = min(r[1][0] for r in run)
+            run_x1 = max(r[1][2] for r in run)
+            if not prev_was_space and prev_left is not None:
+                gap = prev_left - run_x1
+                if gap >= max(_MIN_SPACE_GAP_PT, _RTL_SPACE_GAP_RATIO * min(prev_size, size)):
+                    out.append(" ")
+            out.append("".join(r[0] for r in run))
+            prev_left = run_x0
+            prev_right = run_x1
+            prev_size = size
+            prev_was_space = False
+            i = j
+            continue
+
+        width = bbox[2] - bbox[0]
+        if width <= _ZERO_WIDTH_EPS or _is_combining_or_format(ch):
+            out.append(ch)
+            i += 1
+            continue
+
+        if not prev_was_space and prev_left is not None and prev_right is not None:
+            ref_size = min(prev_size, size)
+            if is_rtl:
+                gap = prev_left - bbox[2]
+                threshold = max(_MIN_SPACE_GAP_PT, _RTL_SPACE_GAP_RATIO * ref_size)
+            else:
+                gap = bbox[0] - prev_right
+                threshold = max(_MIN_SPACE_GAP_PT, _LTR_SPACE_GAP_RATIO * ref_size)
+            if gap >= threshold:
+                out.append(" ")
+
+        out.append(ch)
+        prev_left = bbox[0]
+        prev_right = bbox[2]
+        prev_size = size
+        prev_was_space = False
+        i += 1
+
+    return "".join(out)
+
+
+def _extract_page_text(page: pymupdf.Page) -> str:
+    """Extract page text using `rawdict` glyph geometry (preserving RTL logical order)."""
+    plain_text = str(page.get_text("text", sort=False) or "")
+    raw = page.get_text("rawdict", sort=False)
+    if not isinstance(raw, dict):
+        return plain_text
+
+    lines_out: list[str] = []
+    for block in raw.get("blocks", []):
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines", []):
+            line_text = _extract_line_from_rawdict(line).strip()
+            if line_text:
+                lines_out.append(line_text)
+
+    geo_text = "\n".join(lines_out)
+    # Guard against MuPDF rawdict truncating text on null/unmapped /ActualText spans.
+    if len(plain_text.strip()) > 0 and len(geo_text) < len(plain_text.strip()) * 0.5:
+        return plain_text
+    return geo_text
 
 
 class PyMuPDFParser:
@@ -81,9 +356,9 @@ class PyMuPDFParser:
                 total_extracted_chars = 0
 
                 for page_idx, page in enumerate(doc.pages(), start=1):
-                    # Keep sort=False: PyMuPDF's sort=True sorts words left-to-right by X
-                    # coordinate, which reverses word order on Arabic (RTL) lines.
-                    raw_text = page.get_text("text", sort=False) or ""
+                    # Extract via rawdict glyph geometry with sort=False to preserve Arabic RTL
+                    # logical order and reconstruct missing inter-word spaces / visual ligatures.
+                    raw_text = _extract_page_text(page)
                     total_extracted_chars += len(raw_text)
                     if total_extracted_chars > self.max_extracted_chars:
                         raise DocumentParseError(

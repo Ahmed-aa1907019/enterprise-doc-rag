@@ -19,7 +19,7 @@ Upload Arabic, English, or mixed-language PDFs through the built-in web UI or RE
    - **Display text** preserves natural Arabic right-to-left orthography, diacritics (*tashkeel*), and Eastern Arabic-Indic numerals (`٠–٩`) for LLM context and verbatim citations.
    - **Search text** normalizes diacritics, *tatweel*, Alef/Yaa/Kaf variants, and numerals (`١٥` → `15`) before embedding with local `intfloat/multilingual-e5-small` into persistent ChromaDB.
 3. **Retrieve & gate (`POST /api/v1/query`):** Your question is normalized for vector search and matched by cosine similarity. If no chunks pass `MIN_RELEVANCE_SCORE` (`0.72` by default), the service abstains immediately without calling the LLM.
-4. **Grounded answer with citations:** Qualifying raw display chunks are wrapped in XML prompt-injection boundaries (`<untrusted_context>`) and sent to Google Gemini (`gemini-2.5-flash`) to generate a language-matched answer with inline source references and page-level snippets.
+4. **Grounded answer with citations:** Qualifying raw display chunks are wrapped in XML prompt-injection boundaries (`<untrusted_context>`) and sent to Google Gemini (`gemini-3.5-flash-lite`) to generate a language-matched answer with inline source references and page-level snippets.
 
 ---
 
@@ -181,13 +181,13 @@ Upload one or more of them in the web UI at http://localhost:8000/ and try askin
 | `GET /` | Serves the zero-build bilingual RTL/LTR web UI (`index.html`, `/static/styles.css`, `/static/app.js`, UTF-8). |
 | `GET /api/v1/health` | Returns `status: "ok"`, version, active model names, `llm_configured` boolean, and Chroma persistence path without exposing secrets. |
 | `POST /api/v1/ingest` | Enforces `application/pdf` MIME (`415`), bounded streaming upload size (`413`), and `%PDF-` magic header (`400`); sanitizes filename; deduplicates by SHA-256; parses, chunks, embeds, and persists chunks via `asyncio.to_thread`; clears the query cache on new inserts. |
-| `POST /api/v1/query` | Validates non-empty query length and `top_k` bounds (`422`), checks the bounded LRU cache, runs search-normalized E5 retrieval via `asyncio.to_thread`, abstains safely below `MIN_RELEVANCE_SCORE`, otherwise builds an XML-fenced prompt from raw `display_text` and calls Gemini (`gemini-2.5-flash`). |
+| `POST /api/v1/query` | Validates non-empty query length and `top_k` bounds (`422`), checks the bounded LRU cache, runs search-normalized E5 retrieval via `asyncio.to_thread`, abstains safely below `MIN_RELEVANCE_SCORE`, otherwise builds an XML-fenced prompt from raw `display_text` and calls Gemini (`gemini-3.5-flash-lite`). |
 
 ---
 
 ## Security
 
-- **Strict PDF Upload Validation & Parser DoS Caps:** Rejects non-`application/pdf` MIME types (`415`), enforces `MAX_UPLOAD_MB` via 1 MiB streaming reads before buffering full files (`413`), verifies the `%PDF-` magic header (`400`), and enforces `MAX_PDF_PAGES` (`200`) and `MAX_EXTRACTED_CHARS` (`2,000,000`) inside PyMuPDF (`422`) to mitigate page-count and decompression-bomb PDFs.
+- **Strict PDF Upload Validation & Parser DoS Caps:** Rejects non-`application/pdf` MIME types (`415`), enforces `MAX_UPLOAD_MB` via 1 MiB streaming reads before buffering full files (`413`), verifies the `%PDF-` magic header (`400`), and enforces `MAX_PDF_PAGES` (`1000`) and `MAX_EXTRACTED_CHARS` (`5,000,000`) inside PyMuPDF (`422`) to mitigate page-count and decompression-bomb PDFs.
 - **Path-Traversal Filename Sanitization:** Strips POSIX/Windows path segments, control characters, and `..` sequences while preserving Arabic Unicode display filenames; PDF bytes are parsed directly in memory.
 - **Prompt-Injection Fencing:** Wraps retrieved chunks inside `<untrusted_context>` / `<document_chunk>` and separates `<user_question>`, escapes forged boundary tags in both chunks and queries, escapes XML attributes, and instructs the model to treat all retrieved passages strictly as untrusted reference data.
 - **XSS-Safe Web UI & HTTP Security Headers:** Renders all server responses, filenames, warnings, and citation snippets exclusively via `textContent` and `document.createElement` (verified by automated tests forbidding `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval(`, and `new Function`), and serves `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and strict `Content-Security-Policy` headers.
@@ -308,7 +308,7 @@ All settings are typed and validated via Pydantic `BaseSettings` in `src/rag_ass
 | `APP_ENV` | `development` | Runtime environment (`development`, `staging`, `production`, `test`). |
 | `LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`). |
 | `GEMINI_API_KEY` | *(empty)* | Google Gemini API key for live generation (keep in `.env`, never commit). |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model ID used for grounded answer generation. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model ID used for grounded answer generation. |
 | `LLM_TEMPERATURE` | `0.1` | Sampling temperature (`0.0`–`2.0`); low by default for factual grounding. |
 | `EMBEDDING_MODEL` | `intfloat/multilingual-e5-small` | Local Sentence-Transformers model for Arabic/English embeddings. |
 | `EMBEDDING_BATCH_SIZE` | `32` | Number of passages embedded per batch (`1`–`256`). |
@@ -316,8 +316,8 @@ All settings are typed and validated via Pydantic `BaseSettings` in `src/rag_ass
 | `CHROMA_PERSIST_DIR` | `data/chroma` | Persistent directory for ChromaDB vector storage. |
 | `CHROMA_COLLECTION_NAME` | `enterprise_docs` | ChromaDB collection name. |
 | `MAX_UPLOAD_MB` | `25` | Maximum accepted PDF file size in MiB (`1`–`200`). |
-| `MAX_PDF_PAGES` | `200` | Maximum permitted PDF page count (`1`–`5000`; guards against page-count DoS). |
-| `MAX_EXTRACTED_CHARS` | `2000000` | Maximum cumulative extracted text characters per PDF (`10000`–`50000000`; guards against decompression bombs). |
+| `MAX_PDF_PAGES` | `1000` | Maximum permitted PDF page count (`1`–`5000`; guards against page-count DoS). |
+| `MAX_EXTRACTED_CHARS` | `5000000` | Maximum cumulative extracted text characters per PDF (`10000`–`50000000`; guards against decompression bombs). |
 | `MIN_CHARS_PER_PAGE` | `20` | Minimum extracted characters before flagging a page as low-text/scanned (`0`–`500`). |
 | `CHUNK_SIZE` | `800` | Maximum characters per chunk (`100`–`4000`). |
 | `CHUNK_OVERLAP` | `150` | Character overlap between adjacent chunks (`0`–`1000`, must be `< CHUNK_SIZE`). |

@@ -137,6 +137,77 @@ def test_app_js_uses_safe_dom_apis_and_inflight_locks() -> None:
     assert ".disabled =" in app_js
 
 
+def test_ui_ux_improvements_present_in_both_languages(tmp_path: Path) -> None:
+    """Verify clean editorial redesign, working citation expand, bidi isolation, and AR/EN UX."""
+    app = _build_test_app(tmp_path)
+
+    with TestClient(app) as client:
+        html = client.get("/").text
+        css = client.get("/static/styles.css").text
+        js = client.get("/static/app.js").text
+
+    # 1. Plain-language Top-K label + hint in EN & AR
+    assert "Sources used per answer" in html
+    assert "5 works well for most questions." in html
+    assert "عدد المصادر المستخدمة في الإجابة" in js
+    assert "القيمة 5 مناسبة لمعظم الأسئلة." in js
+
+    # 2. Single horizontal 1-2-3 steps strip
+    assert 'class="steps-strip"' in html
+    assert 'class="steps-strip-sep"' in html
+    assert html.count('class="step-badge"') == 3
+
+    # 3. Localized sample-question chips & quiet multi-document search scope note
+    assert 'id="sample-chips"' in html
+    assert "sampleQuestions" in js
+    assert "What is this document about and who wrote it?" in js
+    assert "ما موضوع هذا المستند ومن كتبه؟" in js
+    assert "Search covers all documents you uploaded." in html
+    assert "يشمل البحث جميع المستندات التي رفعتها." in js
+
+    # 4. Clear busy banners for indexing and asking
+    assert 'id="ingest-busy"' in html
+    assert 'id="query-busy"' in html
+
+    # 5. Real full-chunk citation expansion (only shown when more text exists)
+    assert "citation.full_text" in js
+    assert "canExpand" in js
+    assert "snippetEl.textContent = nextExpanded ? fullText : collapsedText;" in js
+    assert "citationShowMore" in js
+    assert "citationShowLess" in js
+    assert "عرض المزيد" in js
+    assert "عرض أقل" in js
+
+    # 6. Bidi-isolated page numbers (<bdi dir="ltr">) in localized warnings + Markdown strip
+    assert 'document.createElement("bdi")' in js
+    assert 'bdi.setAttribute("dir", "ltr")' in js
+    assert "buildWarningListItem" in js
+    assert "stripMarkdownForDisplay" in js
+    assert "فارغة أو مصوّرة" in js
+
+    # 7. Copy-answer and New-question clear buttons
+    assert 'id="copy-answer-btn"' in html
+    assert 'id="clear-query-btn"' in html
+    assert "نسخ الإجابة" in js
+    assert "سؤال جديد" in js
+
+    # 8. Match score shown as rounded percent (e.g. 85%), not raw 3-decimal float; no clutter
+    assert "formatMatchPercent" in js
+    assert "Math.round(clamped * 100)" in js
+    assert "toFixed(3)" not in js
+    assert "SHA-256" not in js
+    assert "ingestChunksLabel" not in js
+    assert "badgeCached" not in js
+    assert "langPrefix" not in js
+    assert "answer-badges" not in html
+    assert "linear-gradient" not in css
+
+    # 9. Larger Arabic RTL readability styling
+    assert 'html[dir="rtl"] body' in css
+    assert 'html[dir="rtl"] .answer-text' in css
+    assert 'html[dir="rtl"] .citation-snippet' in css
+
+
 def test_existing_health_docs_and_api_routes_remain_unaffected(
     tmp_path: Path,
     pdf_factory: Callable[[list[str]], bytes],

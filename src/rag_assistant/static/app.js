@@ -1,119 +1,141 @@
 "use strict";
 
 /**
- * Bilingual Arabic (RTL) / English (LTR) Demo UI controller.
+ * Bilingual Arabic (RTL) / English (LTR) Document Assistant UI controller.
  *
- * Security: All untrusted server data (answers, filenames, snippets, errors) is rendered
- * exclusively via textContent and DOM element creation APIs to prevent DOM-based XSS.
- * Performance: In-flight request locks disable submit buttons to prevent duplicate calls.
+ * Security: All untrusted server data (answers, filenames, snippets, warnings, errors)
+ * is rendered exclusively via textContent and DOM element APIs to prevent DOM-based XSS.
+ * Performance: Zero external libraries; in-flight locks disable controls while busy.
  */
 
 const TRANSLATIONS = {
   en: {
-    pageTitle: "Bilingual RAG Document Assistant",
-    appTitle: "Bilingual RAG Document Assistant",
-    appSubtitle: "Grounded Arabic & English Q&A with verifiable page-level citations",
-    statusChecking: "Checking service…",
-    statusReady: "API Ready • LLM Configured",
-    statusNoLlm: "API Ready • LLM Key Missing",
-    statusOffline: "Service status unavailable",
-    ingestHeading: "Document Ingestion",
-    ingestDescription:
-      "Upload an Arabic, English, or bilingual PDF to index it for citation-grounded search.",
-    pdfLabel: "Select PDF Document",
+    pageTitle: "Bilingual Document Assistant",
+    appTitle: "Bilingual Document Assistant",
+    appSubtitle:
+      "Ask questions about Arabic & English PDFs and verify every answer against its source page.",
+    statusChecking: "Checking…",
+    statusReady: "Ready",
+    statusNoLlm: "API key missing",
+    statusOffline: "Unavailable",
+    step1Short: "Upload a PDF",
+    step2Short: "Ask a question",
+    step3Short: "Read answer & sources",
+    ingestHeading: "Upload PDF",
+    ingestDescription: "Add an Arabic, English, or bilingual PDF to search through it.",
+    pdfLabel: "Document file",
     noFileSelected: "No PDF file selected",
     pdfHint: "PDF files only (.pdf)",
     ingestBtn: "Upload & Index PDF",
-    ingestBtnLoading: "Indexing PDF…",
+    ingestBtnLoading: "Indexing…",
+    ingestBusyNote: "Reading and preparing your PDF…",
     ingestSelectError: "Please choose a PDF file before uploading.",
     ingestTypeError: "Only PDF files (.pdf) are supported.",
-    ingestSuccessTitle: "Document indexed successfully",
-    ingestDuplicateTitle: "Duplicate document skipped (already indexed)",
-    ingestFileLabel: "File",
-    ingestPagesLabel: "Pages",
-    ingestChunksLabel: "Chunks indexed",
-    ingestHashLabel: "SHA-256",
-    ingestWarningsLabel: "Warnings",
-    queryHeading: "Grounded Q&A & Citations",
+    ingestSuccessTitle: "Ready to search",
+    ingestDuplicateTitle: "Already added",
+    pagesSingular: "page",
+    pagesPlural: "pages",
+    queryHeading: "Ask a Question",
     queryDescription:
-      "Ask a question in Arabic or English. Answers are grounded strictly in indexed document chunks.",
-    queryLabel: "Your Question",
-    queryPlaceholder: "Ask about your indexed PDFs in English or العربية…",
-    topKLabel: "Top-K Chunks",
-    queryBtn: "Ask Assistant",
-    queryBtnLoading: "Searching & Generating…",
+      "Write your question in Arabic or English. Answers stay grounded in your uploaded documents.",
+    searchScopeNote: "Search covers all documents you uploaded.",
+    queryLabel: "Your question",
+    queryPlaceholder: "Ask about your uploaded PDFs in English or العربية…",
+    sampleLabel: "Try an example:",
+    sampleQuestions: [
+      "What is this document about and who wrote it?",
+      "Who are the main people or organizations mentioned?",
+      "What is the most important event or decision in it?",
+    ],
+    topKLabel: "Sources used per answer",
+    topKHint: "5 works well for most questions.",
+    clearQueryBtn: "New question",
+    queryBtn: "Ask",
+    queryBtnLoading: "Asking…",
+    queryBusyNote: "Searching your documents and writing an answer…",
     queryEmptyError: "Please enter a question in Arabic or English.",
     answerHeading: "Answer",
-    citationsHeading: "Source Citations",
-    badgeGrounded: "Grounded",
-    badgeAbstained: "Insufficient Information (Abstained)",
-    badgeCached: "Cached",
-    langPrefix: "Lang",
+    copyAnswerBtn: "Copy answer",
+    copyAnswerCopied: "Copied!",
+    copyAnswerFailed: "Copy failed",
+    citationsHeading: "Sources",
+    citationShowMore: "Show more",
+    citationShowLess: "Show less",
     abstentionNote:
-      "No indexed chunks met the relevance threshold. The assistant abstained rather than generating an unsupported claim.",
-    citationsEmptyAbstained:
-      "No source citations were attached because no indexed passages matched the relevance threshold.",
-    citationsEmptyGeneric: "No source citations returned.",
+      "Your uploaded documents do not contain enough relevant information to answer this question.",
+    citationsEmptyAbstained: "No matching source passages were found in the uploaded documents.",
+    citationsEmptyGeneric: "No source excerpts returned.",
     pageLabel: "Page",
-    scoreLabel: "Score",
-    networkError: "Unable to reach the server. Please verify the API is running and try again.",
+    networkError: "Unable to reach the server. Please make sure the service is running.",
     genericRequestError: "The request could not be completed. Please try again.",
     footerNote:
-      "Verbatim raw display text is shown in citations for transparent bilingual verification.",
+      "Exact document excerpts are shown alongside each answer for transparent verification.",
   },
   ar: {
-    pageTitle: "مساعد المستندات ثنائي اللغة (RAG)",
-    appTitle: "مساعد المستندات ثنائي اللغة (RAG)",
-    appSubtitle: "أسئلة وأجوبة موثقة بالعربية والإنجليزية مع استشهادات دقيقة برقم الصفحة",
-    statusChecking: "جارٍ التحقق من حالة الخدمة…",
-    statusReady: "الخدمة جاهزة • نموذج اللغة مفعّل",
-    statusNoLlm: "الخدمة جاهزة • مفتاح النموذج غير مضبوط",
-    statusOffline: "تعذّر التحقق من حالة الخدمة",
-    ingestHeading: "رفع وفهرسة المستندات",
-    ingestDescription:
-      "ارفع ملف PDF باللغة العربية أو الإنجليزية أو ثنائي اللغة لفهرسته والبحث فيه.",
-    pdfLabel: "اختر ملف PDF",
+    pageTitle: "مساعد المستندات ثنائي اللغة",
+    appTitle: "مساعد المستندات ثنائي اللغة",
+    appSubtitle:
+      "اطرح أسئلتك حول ملفات PDF بالعربية أو الإنجليزية وتحقّق من كل إجابة من صفحتها الأصلية.",
+    statusChecking: "جارٍ التحقق…",
+    statusReady: "جاهز",
+    statusNoLlm: "مفتاح النموذج غير مضبوط",
+    statusOffline: "غير متاح",
+    step1Short: "رفع مستند PDF",
+    step2Short: "اطرح سؤالك",
+    step3Short: "اقرأ الإجابة والمصادر",
+    ingestHeading: "رفع مستند PDF",
+    ingestDescription: "أضف ملف PDF بالعربية أو الإنجليزية أو ثنائي اللغة للبحث فيه.",
+    pdfLabel: "ملف المستند",
     noFileSelected: "لم يتم اختيار ملف PDF بعد",
     pdfHint: "ملفات PDF فقط (.pdf)",
     ingestBtn: "رفع وفهرسة الملف",
-    ingestBtnLoading: "جارٍ فهرسة الملف…",
+    ingestBtnLoading: "جارٍ الفهرسة…",
+    ingestBusyNote: "جارٍ قراءة ملف PDF وتجهيزه للبحث…",
     ingestSelectError: "يرجى اختيار ملف PDF قبل الرفع.",
     ingestTypeError: "يُسمح فقط بملفات PDF بامتداد (.pdf).",
-    ingestSuccessTitle: "تمت فهرسة المستند بنجاح",
-    ingestDuplicateTitle: "تم تخطي المستند المكرر (مفهرس مسبقاً)",
-    ingestFileLabel: "الملف",
-    ingestPagesLabel: "الصفحات",
-    ingestChunksLabel: "الأجزاء المفهرسة",
-    ingestHashLabel: "البصمة (SHA-256)",
-    ingestWarningsLabel: "تنبيهات",
-    queryHeading: "الأسئلة الموثقة والاستشهادات",
+    ingestSuccessTitle: "جاهز للبحث",
+    ingestDuplicateTitle: "مُضاف مسبقاً",
+    pagesSingular: "صفحة",
+    pagesPlural: "صفحة",
+    queryHeading: "اطرح سؤالك",
     queryDescription:
-      "اطرح سؤالاً بالعربية أو الإنجليزية. تعتمد الإجابات حصراً على المقاطع المفهرسة في المستندات.",
+      "اكتب سؤالك بالعربية أو الإنجليزية. تعتمد الإجابات حصراً على المستندات التي رفعتها.",
+    searchScopeNote: "يشمل البحث جميع المستندات التي رفعتها.",
     queryLabel: "سؤالك",
-    queryPlaceholder: "اكتب سؤالك حول المستندات المفهرسة بالعربية أو English…",
-    topKLabel: "عدد المقاطع (Top-K)",
-    queryBtn: "اسأل المساعد",
-    queryBtnLoading: "جارٍ البحث وتوليد الإجابة…",
+    queryPlaceholder: "اكتب سؤالك حول المستندات المرفوعة بالعربية أو English…",
+    sampleLabel: "جرّب مثالاً سريعاً:",
+    sampleQuestions: [
+      "ما موضوع هذا المستند ومن كتبه؟",
+      "من أهم الأشخاص أو الجهات المذكورة فيه؟",
+      "ما أهم حدث أو قرار ورد في المستند؟",
+    ],
+    topKLabel: "عدد المصادر المستخدمة في الإجابة",
+    topKHint: "القيمة 5 مناسبة لمعظم الأسئلة.",
+    clearQueryBtn: "سؤال جديد",
+    queryBtn: "اسأل",
+    queryBtnLoading: "جارٍ البحث…",
+    queryBusyNote: "جارٍ البحث في مستنداتك وصياغة الإجابة…",
     queryEmptyError: "يرجى كتابة سؤال باللغة العربية أو الإنجليزية.",
     answerHeading: "الإجابة",
-    citationsHeading: "المصادر والاستشهادات",
-    badgeGrounded: "إجابة موثقة",
-    badgeAbstained: "معلومات غير كافية (امتناع آمن)",
-    badgeCached: "من الذاكرة المؤقتة",
-    langPrefix: "اللغة",
-    abstentionNote:
-      "لم تستوفِ أي مقاطع مفهرسة عتبة التطابق المطلوبة، لذا امتنع المساعد عن الإجابة لتجنب المعلومات غير الموثقة.",
-    citationsEmptyAbstained:
-      "لا توجد استشهادات مرفقة لأن أي مقطع مفهرس لم يتجاوز عتبة التطابق المطلوبة.",
-    citationsEmptyGeneric: "لم يتم إرجاع استشهادات.",
+    copyAnswerBtn: "نسخ الإجابة",
+    copyAnswerCopied: "تم النسخ!",
+    copyAnswerFailed: "تعذّر النسخ",
+    citationsHeading: "المصادر",
+    citationShowMore: "عرض المزيد",
+    citationShowLess: "عرض أقل",
+    abstentionNote: "لا تحتوي المستندات المرفوعة على معلومات كافية للإجابة عن هذا السؤال.",
+    citationsEmptyAbstained: "لم يتم العثور على مقاطع مطابقة في المستندات المرفوعة.",
+    citationsEmptyGeneric: "لم يتم إرجاع مقاطع مصدرية.",
     pageLabel: "صفحة",
-    scoreLabel: "التطابق",
-    networkError: "تعذّر الاتصال بالخادم. يرجى التأكد من تشغيل الخدمة والمحاولة مجدداً.",
+    networkError: "تعذّر الاتصال بالخادم. يرجى التأكد من تشغيل الخدمة.",
     genericRequestError: "تعذّر إكمال الطلب. يرجى المحاولة مرة أخرى.",
-    footerNote:
-      "تُعرض النصوص الأصلية كما وردت في المستند داخل الاستشهادات للتحقق الشفاف باللغتين.",
+    footerNote: "تُعرض المقتطفات الأصلية من المستند بجانب كل إجابة للتحقق المباشر.",
   },
 };
+
+const _LOW_TEXT_WARNING_RE = /^Pages \[([^\]]+)\] contain little or no selectable text/i;
+const _BROKEN_FONT_WARNING_RE = /^Pages \[([^\]]+)\] contain unmapped or corrupted font glyphs/i;
+const _COLLAPSED_SNIPPET_CHARS = 180;
 
 const state = {
   lang: "en",
@@ -124,6 +146,7 @@ const state = {
   lastIngestError: null,
   lastQueryResponse: null,
   lastQueryError: null,
+  copyResetTimer: null,
 };
 
 const elements = {};
@@ -144,6 +167,120 @@ function formatBytes(bytes) {
     return `${(bytes / 1024).toFixed(1)} KB`;
   }
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function stripMarkdownForDisplay(rawText) {
+  let text = String(rawText || "");
+  text = text.replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "");
+  text = text.replace(/^([ \t]*)\*[ \t]+/gm, "$1- ");
+  for (let i = 0; i < 3; i += 1) {
+    const next = text.replace(/\*\*(.+?)\*\*|__(.+?)__/gs, (_, a, b) => a || b || "");
+    if (next === text) {
+      break;
+    }
+    text = next;
+  }
+  text = text.replace(/(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)/g, "$1");
+  text = text.replace(/`([^`]+)`/g, "$1");
+  text = text.replace(/\*\*/g, "");
+  return text.trim();
+}
+
+function buildCollapsedExcerpt(fullText, maxChars) {
+  const cleaned = String(fullText || "").trim();
+  if (cleaned.length <= maxChars) {
+    return cleaned;
+  }
+  let cut = cleaned.slice(0, maxChars).trimEnd();
+  const lastSpace = cut.lastIndexOf(" ");
+  if (lastSpace >= Math.floor(maxChars / 2)) {
+    cut = cut.slice(0, lastSpace).trimEnd();
+  }
+  return `${cut}…`;
+}
+
+function parseOrderedPages(rawPagesCsv) {
+  const pages = String(rawPagesCsv)
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const maxShown = 6;
+  const truncated = pages.length > maxShown;
+  const shown = truncated ? pages.slice(0, 5) : pages;
+  return {
+    shownText: shown.join(", "),
+    total: pages.length,
+    truncated,
+  };
+}
+
+function createLtrBdi(text) {
+  const bdi = document.createElement("bdi");
+  bdi.setAttribute("dir", "ltr");
+  bdi.textContent = text;
+  return bdi;
+}
+
+/**
+ * Build an XSS-safe warning <li> whose page numbers are wrapped in <bdi dir="ltr">
+ * so ascending order (e.g. 1, 2, 3, 4, 5) is never scrambled in Arabic RTL prose.
+ */
+function buildWarningListItem(rawWarning) {
+  const item = document.createElement("li");
+  const text = String(rawWarning || "").trim();
+
+  const lowTextMatch = _LOW_TEXT_WARNING_RE.exec(text);
+  if (lowTextMatch) {
+    const summary = parseOrderedPages(lowTextMatch[1]);
+    if (state.lang === "ar") {
+      if (summary.truncated) {
+        item.appendChild(
+          document.createTextNode(`صفحات بدون نص قابل للقراءة (${summary.total} صفحة، مثل: `)
+        );
+        item.appendChild(createLtrBdi(`${summary.shownText}…`));
+        item.appendChild(document.createTextNode(") — غالباً فارغة أو مصوّرة."));
+      } else {
+        item.appendChild(document.createTextNode("صفحات بدون نص قابل للقراءة ("));
+        item.appendChild(createLtrBdi(summary.shownText));
+        item.appendChild(document.createTextNode(") — فارغة أو مصوّرة."));
+      }
+      return item;
+    }
+
+    if (summary.truncated) {
+      item.appendChild(document.createTextNode(`${summary.total} pages (e.g. `));
+      item.appendChild(createLtrBdi(`${summary.shownText}…`));
+      item.appendChild(
+        document.createTextNode(") had little or no selectable text and were skipped.")
+      );
+    } else {
+      item.appendChild(document.createTextNode("Pages "));
+      item.appendChild(createLtrBdi(summary.shownText));
+      item.appendChild(
+        document.createTextNode(" had little or no selectable text (blank or scanned).")
+      );
+    }
+    return item;
+  }
+
+  const brokenFontMatch = _BROKEN_FONT_WARNING_RE.exec(text);
+  if (brokenFontMatch) {
+    const summary = parseOrderedPages(brokenFontMatch[1]);
+    if (state.lang === "ar") {
+      item.appendChild(document.createTextNode("صفحات ذات خطوط غير قابلة للاستخراج ("));
+      item.appendChild(createLtrBdi(summary.shownText));
+      item.appendChild(document.createTextNode(")."));
+    } else {
+      item.appendChild(document.createTextNode("Pages "));
+      item.appendChild(createLtrBdi(summary.shownText));
+      item.appendChild(document.createTextNode(" contain unreadable font encoding."));
+    }
+    return item;
+  }
+
+  item.setAttribute("dir", "auto");
+  item.textContent = text;
+  return item;
 }
 
 function isLikelyPdfFile(file) {
@@ -188,6 +325,15 @@ async function parseJsonSafely(response) {
   }
 }
 
+function renderSampleChips() {
+  const samples = t("sampleQuestions");
+  elements.sampleChipButtons.forEach((btn, idx) => {
+    const sampleText = Array.isArray(samples) && samples[idx] ? samples[idx] : "";
+    btn.textContent = sampleText;
+    btn.disabled = state.isQuerying;
+  });
+}
+
 function setLanguage(lang) {
   state.lang = lang === "ar" ? "ar" : "en";
   const dir = state.lang === "ar" ? "rtl" : "ltr";
@@ -205,6 +351,7 @@ function setLanguage(lang) {
   }
 
   elements.queryInput.placeholder = t("queryPlaceholder");
+  renderSampleChips();
   updateSelectedFileLabel();
   updateButtonStates();
   renderHealthStatus();
@@ -249,35 +396,42 @@ function updateButtonStates() {
   elements.ingestBtnLabel.textContent = state.isIngesting
     ? t("ingestBtnLoading")
     : t("ingestBtn");
+  elements.ingestBusy.classList.toggle("is-hidden", !state.isIngesting);
 
   elements.querySubmitBtn.disabled = state.isQuerying;
   elements.querySubmitBtn.classList.toggle("is-loading", state.isQuerying);
   elements.querySubmitBtn.setAttribute("aria-busy", String(state.isQuerying));
+  elements.clearQueryBtn.disabled = state.isQuerying;
   elements.queryInput.disabled = state.isQuerying;
   elements.topKSelect.disabled = state.isQuerying;
   elements.queryBtnLabel.textContent = state.isQuerying
     ? t("queryBtnLoading")
     : t("queryBtn");
+  elements.queryBusy.classList.toggle("is-hidden", !state.isQuerying);
+
+  elements.sampleChipButtons.forEach((btn) => {
+    btn.disabled = state.isQuerying;
+  });
 }
 
 function renderHealthStatus() {
-  elements.serviceStatus.className = "status-pill";
+  elements.serviceStatus.className = "status-indicator";
   if (state.health === null) {
-    elements.serviceStatus.classList.add("status-pill--neutral");
+    elements.serviceStatus.classList.add("status-indicator--neutral");
     elements.serviceStatusText.textContent = t("statusChecking");
     return;
   }
   if (state.health.ok) {
     if (state.health.llmConfigured) {
-      elements.serviceStatus.classList.add("status-pill--ok");
+      elements.serviceStatus.classList.add("status-indicator--ok");
       elements.serviceStatusText.textContent = t("statusReady");
     } else {
-      elements.serviceStatus.classList.add("status-pill--warn");
+      elements.serviceStatus.classList.add("status-indicator--warn");
       elements.serviceStatusText.textContent = t("statusNoLlm");
     }
     return;
   }
-  elements.serviceStatus.classList.add("status-pill--warn");
+  elements.serviceStatus.classList.add("status-indicator--warn");
   elements.serviceStatusText.textContent = t("statusOffline");
 }
 
@@ -320,40 +474,22 @@ function renderIngestSuccess(data) {
     : t("ingestSuccessTitle");
   fragment.appendChild(titleEl);
 
-  const fileLine = document.createElement("p");
-  fileLine.className = "feedback-meta";
-  fileLine.setAttribute("dir", "auto");
-  fileLine.textContent = `${t("ingestFileLabel")}: ${doc.filename || ""}`;
-  fragment.appendChild(fileLine);
-
-  const statsLine = document.createElement("p");
-  statsLine.className = "feedback-meta";
   const pageCount = Number.isInteger(doc.page_count) ? doc.page_count : 0;
-  const chunkCount = Number.isInteger(doc.chunk_count) ? doc.chunk_count : 0;
-  statsLine.textContent =
-    `${t("ingestPagesLabel")}: ${pageCount} • ${t("ingestChunksLabel")}: ${chunkCount}`;
-  fragment.appendChild(statsLine);
-
-  if (typeof doc.sha256 === "string" && doc.sha256.length >= 12) {
-    const hashLine = document.createElement("p");
-    hashLine.className = "feedback-meta";
-    hashLine.textContent = `${t("ingestHashLabel")}: ${doc.sha256.slice(0, 12)}…`;
-    fragment.appendChild(hashLine);
-  }
+  const pageWord = pageCount === 1 ? t("pagesSingular") : t("pagesPlural");
+  const summaryLine = document.createElement("p");
+  summaryLine.className = "feedback-meta";
+  const fileSpan = document.createElement("bdi");
+  fileSpan.setAttribute("dir", "auto");
+  fileSpan.textContent = String(doc.filename || "");
+  summaryLine.appendChild(fileSpan);
+  summaryLine.appendChild(document.createTextNode(` • ${pageCount} ${pageWord}`));
+  fragment.appendChild(summaryLine);
 
   if (Array.isArray(doc.warnings) && doc.warnings.length > 0) {
-    const warningsTitle = document.createElement("p");
-    warningsTitle.className = "feedback-meta";
-    warningsTitle.textContent = `${t("ingestWarningsLabel")}:`;
-    fragment.appendChild(warningsTitle);
-
     const list = document.createElement("ul");
     list.className = "feedback-list";
     for (const warning of doc.warnings) {
-      const item = document.createElement("li");
-      item.setAttribute("dir", "auto");
-      item.textContent = String(warning);
-      list.appendChild(item);
+      list.appendChild(buildWarningListItem(warning));
     }
     fragment.appendChild(list);
   }
@@ -385,11 +521,54 @@ function renderQueryError(message) {
   elements.queryError.replaceChildren(p);
 }
 
-function createBadge(text, modifierClass) {
-  const badge = document.createElement("span");
-  badge.className = `badge ${modifierClass}`;
-  badge.textContent = text;
-  return badge;
+function resetQuestionWorkspace() {
+  if (state.isQuerying) {
+    return;
+  }
+  elements.queryInput.value = "";
+  clearQueryError();
+  state.lastQueryResponse = null;
+  elements.answerSection.classList.add("is-hidden");
+  elements.answerText.textContent = "";
+  elements.citationsList.replaceChildren();
+  elements.copyAnswerLabel.textContent = t("copyAnswerBtn");
+  elements.queryInput.focus();
+}
+
+async function handleCopyAnswer() {
+  const answerText = (elements.answerText.textContent || "").trim();
+  if (!answerText) {
+    return;
+  }
+
+  if (state.copyResetTimer !== null) {
+    window.clearTimeout(state.copyResetTimer);
+    state.copyResetTimer = null;
+  }
+
+  let copied = false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(answerText);
+      copied = true;
+    }
+  } catch {
+    copied = false;
+  }
+
+  elements.copyAnswerLabel.textContent = copied ? t("copyAnswerCopied") : t("copyAnswerFailed");
+  state.copyResetTimer = window.setTimeout(() => {
+    elements.copyAnswerLabel.textContent = t("copyAnswerBtn");
+    state.copyResetTimer = null;
+  }, 1800);
+}
+
+function formatMatchPercent(score) {
+  if (typeof score !== "number" || !Number.isFinite(score)) {
+    return null;
+  }
+  const clamped = Math.max(0, Math.min(1, score));
+  return `${Math.round(clamped * 100)}%`;
 }
 
 function buildCitationCard(citation, index) {
@@ -399,10 +578,10 @@ function buildCitationCard(citation, index) {
   const meta = document.createElement("div");
   meta.className = "citation-meta";
 
-  const idxBadge = document.createElement("span");
-  idxBadge.className = "citation-index";
-  idxBadge.textContent = `[${index + 1}]`;
-  meta.appendChild(idxBadge);
+  const idxLabel = document.createElement("span");
+  idxLabel.className = "citation-index";
+  idxLabel.textContent = `[${index + 1}]`;
+  meta.appendChild(idxLabel);
 
   const fileEl = document.createElement("span");
   fileEl.className = "citation-filename";
@@ -411,60 +590,63 @@ function buildCitationCard(citation, index) {
   meta.appendChild(fileEl);
 
   const pageEl = document.createElement("span");
-  pageEl.className = "citation-tag";
-  pageEl.textContent = `${t("pageLabel")} ${citation.page}`;
+  pageEl.className = "citation-meta-item";
+  pageEl.textContent = `· ${t("pageLabel")} ${citation.page}`;
   meta.appendChild(pageEl);
 
-  const scoreValue =
-    typeof citation.score === "number" && Number.isFinite(citation.score)
-      ? citation.score.toFixed(3)
-      : "0.000";
-  const scoreEl = document.createElement("span");
-  scoreEl.className = "citation-tag citation-score";
-  scoreEl.textContent = `${t("scoreLabel")}: ${scoreValue}`;
-  meta.appendChild(scoreEl);
+  const matchPercent = formatMatchPercent(citation.score);
+  if (matchPercent !== null) {
+    const scoreEl = document.createElement("span");
+    scoreEl.className = "citation-meta-item citation-match";
+    scoreEl.textContent = `· ${matchPercent}`;
+    meta.appendChild(scoreEl);
+  }
 
   item.appendChild(meta);
 
-  // Render verbatim raw display text using textContent and dir="auto" for RTL/LTR fidelity.
+  // Use full chunk display text when available; only show expand toggle when more text exists.
+  const snippetText = String(citation.snippet || "").trim();
+  const fullText = String(citation.full_text || snippetText).trim();
+  const collapsedText =
+    fullText.length > _COLLAPSED_SNIPPET_CHARS
+      ? buildCollapsedExcerpt(fullText, _COLLAPSED_SNIPPET_CHARS)
+      : fullText;
+  const canExpand = fullText.length > collapsedText.length;
+
   const snippetEl = document.createElement("blockquote");
   snippetEl.className = "citation-snippet";
   snippetEl.setAttribute("dir", "auto");
-  snippetEl.textContent = String(citation.snippet || "");
+  snippetEl.textContent = canExpand ? collapsedText : fullText;
   item.appendChild(snippetEl);
+
+  if (canExpand) {
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "citation-toggle";
+    toggleBtn.setAttribute("aria-expanded", "false");
+    toggleBtn.textContent = t("citationShowMore");
+    toggleBtn.addEventListener("click", () => {
+      const isExpanded = toggleBtn.getAttribute("aria-expanded") === "true";
+      const nextExpanded = !isExpanded;
+      toggleBtn.setAttribute("aria-expanded", String(nextExpanded));
+      snippetEl.textContent = nextExpanded ? fullText : collapsedText;
+      toggleBtn.textContent = nextExpanded ? t("citationShowLess") : t("citationShowMore");
+    });
+    item.appendChild(toggleBtn);
+  }
 
   return item;
 }
 
 function renderQueryResponse(data) {
   const grounded = Boolean(data && data.grounded);
-  const cached = Boolean(data && data.cached);
-  const language = data && typeof data.language === "string" ? data.language.toUpperCase() : "";
   const citations = Array.isArray(data && data.citations) ? data.citations : [];
 
   elements.answerSection.classList.remove("is-hidden");
 
-  // Status badges
-  const badgeFragment = document.createDocumentFragment();
-  badgeFragment.appendChild(
-    createBadge(
-      grounded ? t("badgeGrounded") : t("badgeAbstained"),
-      grounded ? "badge--grounded" : "badge--abstained"
-    )
-  );
-  if (language) {
-    badgeFragment.appendChild(
-      createBadge(`${t("langPrefix")}: ${language}`, "badge--neutral")
-    );
-  }
-  if (cached) {
-    badgeFragment.appendChild(createBadge(t("badgeCached"), "badge--cached"));
-  }
-  elements.answerBadges.replaceChildren(badgeFragment);
-
-  // Answer card
   elements.answerCard.classList.toggle("answer-card--abstained", !grounded);
-  elements.answerText.textContent = String((data && data.answer) || "");
+  elements.answerText.textContent = stripMarkdownForDisplay((data && data.answer) || "");
+  elements.copyAnswerLabel.textContent = t("copyAnswerBtn");
 
   if (!grounded) {
     elements.abstentionNote.textContent = t("abstentionNote");
@@ -474,8 +656,6 @@ function renderQueryResponse(data) {
     elements.abstentionNote.classList.add("is-hidden");
   }
 
-  // Citations list
-  elements.citationsCount.textContent = String(citations.length);
   if (citations.length === 0) {
     elements.citationsList.replaceChildren();
     elements.citationsEmpty.textContent = grounded
@@ -516,6 +696,8 @@ async function handleIngestSubmit(event) {
   state.isIngesting = true;
   state.lastIngest = null;
   state.lastIngestError = null;
+  elements.ingestFeedback.className = "feedback-box is-hidden";
+  elements.ingestFeedback.replaceChildren();
   updateButtonStates();
 
   try {
@@ -609,21 +791,25 @@ function init() {
   elements.fileSelectedName = document.getElementById("file-selected-name");
   elements.ingestSubmitBtn = document.getElementById("ingest-submit-btn");
   elements.ingestBtnLabel = document.getElementById("ingest-btn-label");
+  elements.ingestBusy = document.getElementById("ingest-busy");
   elements.ingestFeedback = document.getElementById("ingest-feedback");
 
   elements.queryForm = document.getElementById("query-form");
   elements.queryInput = document.getElementById("query-input");
+  elements.sampleChipButtons = Array.from(document.querySelectorAll("#sample-chips .chip-btn"));
   elements.topKSelect = document.getElementById("top-k-select");
+  elements.clearQueryBtn = document.getElementById("clear-query-btn");
   elements.querySubmitBtn = document.getElementById("query-submit-btn");
   elements.queryBtnLabel = document.getElementById("query-btn-label");
+  elements.queryBusy = document.getElementById("query-busy");
   elements.queryError = document.getElementById("query-error");
 
   elements.answerSection = document.getElementById("answer-section");
-  elements.answerBadges = document.getElementById("answer-badges");
+  elements.copyAnswerBtn = document.getElementById("copy-answer-btn");
+  elements.copyAnswerLabel = document.getElementById("copy-answer-label");
   elements.answerCard = document.getElementById("answer-card");
   elements.answerText = document.getElementById("answer-text");
   elements.abstentionNote = document.getElementById("abstention-note");
-  elements.citationsCount = document.getElementById("citations-count");
   elements.citationsEmpty = document.getElementById("citations-empty");
   elements.citationsList = document.getElementById("citations-list");
 
@@ -632,6 +818,20 @@ function init() {
 
   elements.fileInput.addEventListener("change", updateSelectedFileLabel);
   elements.ingestForm.addEventListener("submit", handleIngestSubmit);
+
+  elements.sampleChipButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (state.isQuerying) {
+        return;
+      }
+      elements.queryInput.value = btn.textContent || "";
+      clearQueryError();
+      elements.queryInput.focus();
+    });
+  });
+
+  elements.clearQueryBtn.addEventListener("click", resetQuestionWorkspace);
+  elements.copyAnswerBtn.addEventListener("click", handleCopyAnswer);
 
   elements.queryForm.addEventListener("submit", handleQuerySubmit);
   elements.queryInput.addEventListener("keydown", (event) => {

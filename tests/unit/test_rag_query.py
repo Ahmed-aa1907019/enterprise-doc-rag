@@ -18,7 +18,9 @@ from rag_assistant.services.rag import (
     LLMConfigurationError,
     LLMGenerationError,
     RAGService,
+    build_citations,
     build_grounded_prompt,
+    strip_markdown_formatting,
 )
 from rag_assistant.services.retrieval import RetrievalService
 from rag_assistant.services.vector_store import ChromaVectorStore
@@ -119,10 +121,19 @@ def test_build_grounded_prompt_delimits_untrusted_chunks_and_neutralizes_injecti
         chunks=[injected_chunk],
     )
 
-    # System instruction explicitly enforces strict grounding, language match, and untrusted data.
+    # System instruction explicitly enforces strict grounding, language match, plain text,
+    # TOC filtering, preface separation, multi-doc attribution, and untrusted data fencing.
     assert "UNTRUSTED REFERENCE DATA" in system_instruction
     assert "SAME language" in system_instruction
     assert "<untrusted_context>" in system_instruction
+    assert "Plain text only" in system_instruction
+    assert "introduction, preface" in system_instruction
+    assert "table-of-contents" in system_instruction
+    assert "Lead with the direct answer first" in system_instruction
+    assert "multiple documents" in system_instruction
+    assert "NEVER put a page number in the n position" in system_instruction
+    assert "NEVER list bare numbers" in system_instruction
+    assert "NEVER mix Arabic and Latin scripts inside a single word" in system_instruction
 
     # User prompt strictly separates untrusted context from user question.
     assert "<untrusted_context " in user_prompt
@@ -168,7 +179,7 @@ def test_bounded_query_cache_evicts_lru_entries() -> None:
 def test_gemini_llm_client_hides_api_key_and_handles_missing_key_and_sdk_errors() -> None:
     """GeminiLLMClient must never expose API keys in repr or wrapped error messages."""
     secret = "AIza-super-secret-do-not-leak"
-    unconfigured = GeminiLLMClient(api_key=None, model_name="gemini-2.5-flash")
+    unconfigured = GeminiLLMClient(api_key=None, model_name="gemini-3.5-flash-lite")
     assert "configured=False" in repr(unconfigured)
     with pytest.raises(LLMConfigurationError):
         unconfigured.generate(system_instruction="sys", user_prompt="usr")
@@ -182,7 +193,7 @@ def test_gemini_llm_client_hides_api_key_and_handles_missing_key_and_sdk_errors(
 
     configured = GeminiLLMClient(
         api_key=secret,
-        model_name="gemini-2.5-flash",
+        model_name="gemini-3.5-flash-lite",
         client=FailingSDKClient(),
     )
     assert secret not in repr(configured)
@@ -499,3 +510,32 @@ def test_rag_service_direct_unit_cache_and_empty_llm_answer_guard(tmp_path: Path
         assert rag.cache_entry_count == 0
     finally:
         store.close()
+
+
+def test_strip_markdown_formatting_and_full_text_citations() -> None:
+    """Markdown markers are stripped cleanly and citations expose full untruncated chunk text."""
+    md = "### Summary\n**المادة ١٥:** تسمح بـ *العمل عن بعد*.\n* يومان أسبوعياً `MFA` [1, p. 2]."
+    cleaned = strip_markdown_formatting(md)
+    assert "**" not in cleaned
+    assert "###" not in cleaned
+    assert "`" not in cleaned
+    assert "المادة ١٥: تسمح بـ العمل عن بعد." in cleaned
+    assert "- يومان أسبوعياً MFA [1, p. 2]." in cleaned
+
+    long_text = " ".join(f"Sentence {i} about enterprise policy compliance." for i in range(1, 25))
+    chunk = RetrievedChunk(
+        chunk_id="doc_1_p3_c0",
+        doc_id="doc_1",
+        source_filename="policy.pdf",
+        page=3,
+        chunk_index=0,
+        display_text=long_text,
+        language="en",
+        score=0.91,
+        distance=0.09,
+    )
+    citations = build_citations([chunk], max_snippet_chars=120)
+    assert len(citations) == 1
+    assert citations[0].snippet.endswith("…")
+    assert citations[0].full_text == long_text
+    assert len(citations[0].full_text) > len(citations[0].snippet)
