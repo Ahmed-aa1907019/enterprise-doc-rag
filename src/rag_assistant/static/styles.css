@@ -438,6 +438,26 @@ html[lang="ar"] .textarea {
   min-width: 12rem;
 }
 
+.scope-feedback {
+  padding: 0.55rem 0.8rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  font-size: 0.83rem;
+  line-height: 1.5;
+}
+
+.scope-feedback--success {
+  background-color: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success-text);
+}
+
+.scope-feedback--error {
+  background-color: var(--error-bg);
+  border-color: var(--error-border);
+  color: var(--error-text);
+}
+
 .action-buttons {
   display: inline-flex;
   flex-wrap: wrap;
@@ -493,6 +513,18 @@ html[lang="ar"] .textarea {
 .btn-ghost:hover:not(:disabled) {
   background-color: var(--bg-subtle);
   color: var(--text-primary);
+}
+
+.btn-danger-ghost {
+  background-color: transparent;
+  border-color: var(--border-color);
+  color: var(--error-text);
+}
+
+.btn-danger-ghost:hover:not(:disabled) {
+  background-color: var(--error-bg);
+  border-color: var(--error-border);
+  color: var(--error-text);
 }
 
 .btn-sm {

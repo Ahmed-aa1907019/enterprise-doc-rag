@@ -150,7 +150,22 @@
               <select id="doc-scope-select" name="doc_id" class="select select-scope" dir="auto">
                 <option value="" data-i18n="docScopeAll">All documents</option>
               </select>
+              <button
+                type="button"
+                id="delete-doc-btn"
+                class="btn btn-danger-ghost btn-sm is-hidden"
+                disabled
+              >
+                <span id="delete-doc-label" data-i18n="deleteDocBtn">Remove document</span>
+              </button>
             </div>
+
+            <div
+              id="doc-scope-feedback"
+              class="scope-feedback is-hidden"
+              role="status"
+              aria-live="polite"
+            ></div>
 
             <div class="field">
               <label for="query-input" class="field-label" data-i18n="queryLabel">

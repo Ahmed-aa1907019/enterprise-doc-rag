@@ -157,12 +157,21 @@ def test_ui_ux_improvements_present_in_both_languages(tmp_path: Path) -> None:
     assert 'class="steps-strip-sep"' in html
     assert html.count('class="step-badge"') == 3
 
-    # 3. Localized sample-question chips, document scope selector, and search scope note
+    # 3. Localized sample-question chips, document scope selector, delete control, and scope note
     assert 'id="sample-chips"' in html
     assert 'id="doc-scope-select"' in html
+    assert 'id="delete-doc-btn"' in html
+    assert 'id="doc-scope-feedback"' in html
+    assert "Remove document" in html
     assert "All documents" in html
     assert "كل المستندات" in js
     assert "نطاق البحث" in js
+    assert "حذف المستند" in js
+    assert "هل تريد حذف" in js
+    assert "تم حذف" in js
+    assert "window.confirm(" in js
+    assert 'method: "DELETE"' in js
+    assert "encodeURIComponent(docId)" in js
     assert "/api/v1/documents" in js
     assert "requestBody.doc_id = selectedDocId" in js
     assert "sampleQuestions" in js
@@ -256,6 +265,8 @@ def test_existing_health_docs_and_api_routes_remain_unaffected(
     assert "/api/v1/health" in paths
     assert "/api/v1/ingest" in paths
     assert "/api/v1/documents" in paths
+    assert "/api/v1/documents/{doc_id}" in paths
+    assert "delete" in paths["/api/v1/documents/{doc_id}"]
     assert "/api/v1/query" in paths
 
     assert ingest_res.status_code == 200

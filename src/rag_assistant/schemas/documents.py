@@ -91,3 +91,10 @@ class DocumentListResponse(BaseModel):
     """API response listing currently indexed PDF documents."""
 
     documents: list[DocumentSummary] = Field(default_factory=list)
+
+
+class DocumentDeleteResponse(BaseModel):
+    """API response returned after removing an indexed PDF document."""
+
+    doc_id: str
+    deleted_chunks: int = Field(..., ge=1)

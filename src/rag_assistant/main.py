@@ -165,9 +165,17 @@ def create_app(
     ) -> Response:
         """Enforce per-client rate limits on expensive endpoints and set security headers."""
         path = request.url.path
-        if active_settings.rate_limit_per_minute > 0 and path.startswith(_RATE_LIMITED_PREFIXES):
+        is_rate_limited_write = path.startswith(_RATE_LIMITED_PREFIXES) or (
+            request.method == "DELETE" and path.startswith("/api/v1/documents/")
+        )
+        if active_settings.rate_limit_per_minute > 0 and is_rate_limited_write:
             client_ip = request.client.host if request.client else "unknown"
-            allowed, retry_after = rate_limiter.check(f"{client_ip}:{path}")
+            bucket_path = (
+                "DELETE:/api/v1/documents"
+                if request.method == "DELETE" and path.startswith("/api/v1/documents/")
+                else path
+            )
+            allowed, retry_after = rate_limiter.check(f"{client_ip}:{bucket_path}")
             if not allowed:
                 response: Response = JSONResponse(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,

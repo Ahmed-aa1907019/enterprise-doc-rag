@@ -41,6 +41,10 @@ const TRANSLATIONS = {
     searchScopeNote: "Search covers all documents you uploaded.",
     docScopeLabel: "Search in",
     docScopeAll: "All documents",
+    deleteDocBtn: "Remove document",
+    deleteDocLoading: "Removing…",
+    deleteDocConfirm: 'Remove "{filename}" from the index? You can upload it again anytime.',
+    deleteDocSuccess: 'Removed "{filename}" from the index.',
     queryLabel: "Your question",
     queryPlaceholder: "Ask about your uploaded PDFs in English or العربية…",
     sampleLabel: "Try an example:",
@@ -105,6 +109,10 @@ const TRANSLATIONS = {
     searchScopeNote: "يشمل البحث جميع المستندات التي رفعتها.",
     docScopeLabel: "نطاق البحث",
     docScopeAll: "كل المستندات",
+    deleteDocBtn: "حذف المستند",
+    deleteDocLoading: "جارٍ الحذف…",
+    deleteDocConfirm: 'هل تريد حذف "{filename}" من الفهرس؟ يمكنك رفعه مجدداً في أي وقت.',
+    deleteDocSuccess: 'تم حذف "{filename}" من الفهرس.',
     queryLabel: "سؤالك",
     queryPlaceholder: "اكتب سؤالك حول المستندات المرفوعة بالعربية أو English…",
     sampleLabel: "جرّب مثالاً سريعاً:",
@@ -145,10 +153,13 @@ const state = {
   lang: "en",
   isIngesting: false,
   isQuerying: false,
+  isDeletingDoc: false,
   health: null,
   documents: [],
   lastIngest: null,
   lastIngestError: null,
+  lastDeleteFilename: null,
+  lastDeleteError: null,
   lastQueryResponse: null,
   lastQueryError: null,
   copyResetTimer: null,
@@ -374,6 +385,7 @@ function setLanguage(lang) {
   if (state.lastQueryError) {
     renderQueryError(state.lastQueryError);
   }
+  renderDocScopeFeedback();
 
   const isAr = state.lang === "ar";
   elements.langEnBtn.classList.toggle("is-active", !isAr);
@@ -404,21 +416,71 @@ function updateButtonStates() {
     : t("ingestBtn");
   elements.ingestBusy.classList.toggle("is-hidden", !state.isIngesting);
 
-  elements.querySubmitBtn.disabled = state.isQuerying;
+  const queryLocked = state.isQuerying || state.isDeletingDoc;
+  elements.querySubmitBtn.disabled = queryLocked;
   elements.querySubmitBtn.classList.toggle("is-loading", state.isQuerying);
   elements.querySubmitBtn.setAttribute("aria-busy", String(state.isQuerying));
-  elements.clearQueryBtn.disabled = state.isQuerying;
-  elements.queryInput.disabled = state.isQuerying;
-  elements.docScopeSelect.disabled = state.isQuerying;
-  elements.topKSelect.disabled = state.isQuerying;
+  elements.clearQueryBtn.disabled = queryLocked;
+  elements.queryInput.disabled = queryLocked;
+  elements.docScopeSelect.disabled = queryLocked;
+  elements.topKSelect.disabled = queryLocked;
   elements.queryBtnLabel.textContent = state.isQuerying
     ? t("queryBtnLoading")
     : t("queryBtn");
   elements.queryBusy.classList.toggle("is-hidden", !state.isQuerying);
 
   elements.sampleChipButtons.forEach((btn) => {
-    btn.disabled = state.isQuerying;
+    btn.disabled = queryLocked;
   });
+
+  updateDeleteButtonState();
+}
+
+function updateDeleteButtonState() {
+  if (!elements.deleteDocBtn || !elements.docScopeSelect) {
+    return;
+  }
+  const hasSelectedDoc = Boolean(elements.docScopeSelect.value.trim());
+  elements.deleteDocBtn.classList.toggle("is-hidden", !hasSelectedDoc);
+  elements.deleteDocBtn.disabled = !hasSelectedDoc || state.isDeletingDoc || state.isQuerying;
+  elements.deleteDocBtn.setAttribute("aria-busy", String(state.isDeletingDoc));
+  if (elements.deleteDocLabel) {
+    elements.deleteDocLabel.textContent = state.isDeletingDoc
+      ? t("deleteDocLoading")
+      : t("deleteDocBtn");
+  }
+}
+
+function clearDocScopeFeedback() {
+  state.lastDeleteFilename = null;
+  state.lastDeleteError = null;
+  if (elements.docScopeFeedback) {
+    elements.docScopeFeedback.className = "scope-feedback is-hidden";
+    elements.docScopeFeedback.textContent = "";
+  }
+}
+
+function renderDocScopeFeedback() {
+  if (!elements.docScopeFeedback) {
+    return;
+  }
+  if (state.lastDeleteError) {
+    elements.docScopeFeedback.className = "scope-feedback scope-feedback--error";
+    elements.docScopeFeedback.setAttribute("dir", "auto");
+    elements.docScopeFeedback.textContent = state.lastDeleteError;
+    return;
+  }
+  if (state.lastDeleteFilename) {
+    elements.docScopeFeedback.className = "scope-feedback scope-feedback--success";
+    elements.docScopeFeedback.setAttribute("dir", "auto");
+    elements.docScopeFeedback.textContent = t("deleteDocSuccess").replace(
+      "{filename}",
+      state.lastDeleteFilename
+    );
+    return;
+  }
+  elements.docScopeFeedback.className = "scope-feedback is-hidden";
+  elements.docScopeFeedback.textContent = "";
 }
 
 function renderHealthStatus() {
@@ -492,6 +554,7 @@ function renderDocumentScopeOptions() {
 
   elements.docScopeSelect.replaceChildren(fragment);
   elements.docScopeSelect.value = foundPrevious ? previousValue : "";
+  updateDeleteButtonState();
 }
 
 async function fetchIndexedDocuments() {
@@ -784,6 +847,58 @@ async function handleIngestSubmit(event) {
   }
 }
 
+async function handleDeleteSelectedDocument() {
+  if (state.isDeletingDoc || state.isQuerying || !elements.docScopeSelect) {
+    return;
+  }
+  const docId = elements.docScopeSelect.value.trim();
+  if (!docId) {
+    return;
+  }
+
+  const matched = state.documents.find((doc) => doc && doc.doc_id === docId);
+  const filename = String((matched && matched.filename) || docId);
+  const confirmMessage = t("deleteDocConfirm").replace("{filename}", filename);
+  if (!window.confirm(confirmMessage)) {
+    return;
+  }
+
+  state.isDeletingDoc = true;
+  clearDocScopeFeedback();
+  updateButtonStates();
+
+  try {
+    const response = await fetch(`/api/v1/documents/${encodeURIComponent(docId)}`, {
+      method: "DELETE",
+      headers: { Accept: "application/json" },
+    });
+    const payload = await parseJsonSafely(response);
+
+    if (!response.ok) {
+      state.lastDeleteError = extractSafeErrorMessage(payload, t("genericRequestError"));
+      renderDocScopeFeedback();
+      return;
+    }
+
+    elements.docScopeSelect.value = "";
+    state.lastQueryResponse = null;
+    elements.answerSection.classList.add("is-hidden");
+    elements.answerText.textContent = "";
+    elements.citationsList.replaceChildren();
+
+    await fetchIndexedDocuments();
+    elements.docScopeSelect.value = "";
+    state.lastDeleteFilename = filename;
+    renderDocScopeFeedback();
+  } catch {
+    state.lastDeleteError = t("networkError");
+    renderDocScopeFeedback();
+  } finally {
+    state.isDeletingDoc = false;
+    updateButtonStates();
+  }
+}
+
 async function handleQuerySubmit(event) {
   event.preventDefault();
   if (state.isQuerying) {
@@ -859,6 +974,9 @@ function init() {
 
   elements.queryForm = document.getElementById("query-form");
   elements.docScopeSelect = document.getElementById("doc-scope-select");
+  elements.deleteDocBtn = document.getElementById("delete-doc-btn");
+  elements.deleteDocLabel = document.getElementById("delete-doc-label");
+  elements.docScopeFeedback = document.getElementById("doc-scope-feedback");
   elements.queryInput = document.getElementById("query-input");
   elements.sampleChipButtons = Array.from(document.querySelectorAll("#sample-chips .chip-btn"));
   elements.topKSelect = document.getElementById("top-k-select");
@@ -896,6 +1014,11 @@ function init() {
 
   elements.clearQueryBtn.addEventListener("click", resetQuestionWorkspace);
   elements.copyAnswerBtn.addEventListener("click", handleCopyAnswer);
+  elements.docScopeSelect.addEventListener("change", () => {
+    clearDocScopeFeedback();
+    updateDeleteButtonState();
+  });
+  elements.deleteDocBtn.addEventListener("click", handleDeleteSelectedDocument);
 
   elements.queryForm.addEventListener("submit", handleQuerySubmit);
   elements.queryInput.addEventListener("keydown", (event) => {

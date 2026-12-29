@@ -10,7 +10,12 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
 
 from rag_assistant.config import Settings
 from rag_assistant.ingestion.base import DocumentParseError
-from rag_assistant.schemas.documents import DocumentListResponse, DocumentSummary, UploadResponse
+from rag_assistant.schemas.documents import (
+    DocumentDeleteResponse,
+    DocumentListResponse,
+    DocumentSummary,
+    UploadResponse,
+)
 from rag_assistant.services.ingestion import (
     IngestionService,
     IngestionValidationError,
@@ -18,6 +23,7 @@ from rag_assistant.services.ingestion import (
     validate_pdf_mime_type,
     validate_pdf_payload,
 )
+from rag_assistant.services.retrieval import QueryValidationError, normalize_doc_id
 from rag_assistant.services.vector_store import ChromaVectorStore
 
 logger = logging.getLogger(__name__)
@@ -148,3 +154,49 @@ async def list_documents(request: Request) -> DocumentListResponse:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An internal error occurred while listing documents.",
         ) from None
+
+
+@router.delete(
+    "/documents/{doc_id}",
+    response_model=DocumentDeleteResponse,
+    summary="Delete an indexed PDF document",
+)
+async def delete_document(request: Request, doc_id: str) -> DocumentDeleteResponse:
+    """Remove all indexed chunks for `doc_id` from ChromaDB and invalidate the query cache."""
+    vector_store: ChromaVectorStore = request.app.state.vector_store
+
+    try:
+        validated_doc_id = normalize_doc_id(doc_id)
+    except QueryValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from None
+
+    if validated_doc_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="doc_id must not be empty.",
+        )
+
+    try:
+        deleted_chunks = await asyncio.to_thread(vector_store.delete_document, validated_doc_id)
+    except Exception as exc:
+        logger.error("Unexpected error while deleting document (%s).", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An internal error occurred while deleting the document.",
+        ) from None
+
+    if deleted_chunks == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Indexed document not found.",
+        )
+
+    rag_service = getattr(request.app.state, "rag_service", None)
+    if rag_service is not None:
+        rag_service.clear_cache()
+
+    logger.info("Deleted indexed document '%s' (%d chunks).", validated_doc_id, deleted_chunks)
+    return DocumentDeleteResponse(doc_id=validated_doc_id, deleted_chunks=deleted_chunks)

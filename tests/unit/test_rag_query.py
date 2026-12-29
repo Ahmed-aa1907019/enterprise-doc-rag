@@ -631,3 +631,114 @@ def test_document_scope_filter_documents_list_and_cache_separation(
                 json={"query": "Is MFA mandatory?", "doc_id": bad_id},
             )
             assert bad_res.status_code == 422
+
+
+def test_delete_document_removes_only_target_clears_cache_and_handles_errors(
+    tmp_path: Path,
+    pdf_factory: Callable[[list[str]], bytes],
+) -> None:
+    """DELETE /documents/{doc_id} deletes only that doc's chunks, clears cache, and validates."""
+    pdf_a = pdf_factory(["Alpha Security Handbook: MFA is mandatory for alpha staff."])
+    pdf_b = pdf_factory(["Beta Security Handbook: MFA is mandatory for beta contractors."])
+    settings = _build_test_settings(tmp_path)
+    embedder = SemanticFakeEmbedder()
+    llm = FakeLLMClient()
+    app = create_app(settings=settings, embedding_service=embedder, llm_client=llm)
+
+    with TestClient(app) as client:
+        ing_a = client.post(
+            "/api/v1/ingest",
+            files={"file": ("alpha.pdf", pdf_a, "application/pdf")},
+        )
+        ing_b = client.post(
+            "/api/v1/ingest",
+            files={"file": ("beta.pdf", pdf_b, "application/pdf")},
+        )
+        assert ing_a.status_code == 200
+        assert ing_b.status_code == 200
+        doc_a = ing_a.json()["document"]["doc_id"]
+        doc_b = ing_b.json()["document"]["doc_id"]
+
+        # Populate query cache for doc_a and verify cache hit.
+        q_a_first = client.post(
+            "/api/v1/query",
+            json={"query": "Is MFA mandatory?", "top_k": 5, "doc_id": doc_a},
+        )
+        assert q_a_first.status_code == 200
+        assert q_a_first.json()["grounded"] is True
+        assert q_a_first.json()["cached"] is False
+
+        q_a_cached = client.post(
+            "/api/v1/query",
+            json={"query": "Is MFA mandatory?", "top_k": 5, "doc_id": doc_a},
+        )
+        assert q_a_cached.status_code == 200
+        assert q_a_cached.json()["cached"] is True
+
+        # Delete doc_a -> 200 with deleted chunk count.
+        del_res = client.delete(f"/api/v1/documents/{doc_a}")
+        assert del_res.status_code == 200
+        del_body = del_res.json()
+        assert del_body["doc_id"] == doc_a
+        assert del_body["deleted_chunks"] >= 1
+
+        # Only beta.pdf remains indexed.
+        listed = client.get("/api/v1/documents")
+        assert listed.status_code == 200
+        listed_docs = listed.json()["documents"]
+        assert [d["doc_id"] for d in listed_docs] == [doc_b]
+        assert [d["filename"] for d in listed_docs] == ["beta.pdf"]
+
+        # Previously cached query for doc_a must NOT hit stale cache; now abstains cleanly.
+        q_a_after = client.post(
+            "/api/v1/query",
+            json={"query": "Is MFA mandatory?", "top_k": 5, "doc_id": doc_a},
+        )
+        assert q_a_after.status_code == 200
+        assert q_a_after.json()["cached"] is False
+        assert q_a_after.json()["grounded"] is False
+        assert q_a_after.json()["citations"] == []
+
+        # Remaining document beta.pdf is still searchable and grounded.
+        q_b_after = client.post(
+            "/api/v1/query",
+            json={"query": "Is MFA mandatory?", "top_k": 5, "doc_id": doc_b},
+        )
+        assert q_b_after.status_code == 200
+        assert q_b_after.json()["grounded"] is True
+        assert [c["source_filename"] for c in q_b_after.json()["citations"]] == ["beta.pdf"]
+
+        # Deleting the same doc again (or any unknown valid doc_id) -> 404.
+        del_again = client.delete(f"/api/v1/documents/{doc_a}")
+        assert del_again.status_code == 404
+        assert del_again.json() == {"detail": "Indexed document not found."}
+
+        del_unknown = client.delete("/api/v1/documents/doc_0000000000000000")
+        assert del_unknown.status_code == 404
+        assert del_unknown.json() == {"detail": "Indexed document not found."}
+
+        # Invalid doc_id format -> 422.
+        for bad_id in ("doc with spaces", "bad$id", "x" * 65):
+            bad_res = client.delete(f"/api/v1/documents/{bad_id}")
+            assert bad_res.status_code == 422
+
+
+def test_delete_document_endpoint_is_rate_limited(tmp_path: Path) -> None:
+    """DELETE /api/v1/documents/{doc_id} enforces per-client rate limiting like other writes."""
+    settings = _build_test_settings(tmp_path, rate_limit_per_minute=2)
+    embedder = SemanticFakeEmbedder()
+    llm = FakeLLMClient()
+    app = create_app(settings=settings, embedding_service=embedder, llm_client=llm)
+
+    with TestClient(app) as client:
+        r1 = client.delete("/api/v1/documents/doc_0000000000000001")
+        r2 = client.delete("/api/v1/documents/doc_0000000000000002")
+        r3 = client.delete("/api/v1/documents/doc_0000000000000003")
+        # GET /api/v1/documents remains unaffected by the DELETE rate-limit bucket.
+        list_res = client.get("/api/v1/documents")
+
+    assert r1.status_code == 404
+    assert r2.status_code == 404
+    assert r3.status_code == 429
+    assert "retry-after" in r3.headers
+    assert list_res.status_code == 200
