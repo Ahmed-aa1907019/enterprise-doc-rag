@@ -19,7 +19,7 @@ Upload Arabic, English, or mixed-language PDFs through the built-in web UI or RE
    - **Display text** preserves natural Arabic right-to-left orthography, diacritics (*tashkeel*), and Eastern Arabic-Indic numerals (`٠–٩`) for LLM context and verbatim citations.
    - **Search text** normalizes diacritics, *tatweel*, Alef/Yaa/Kaf variants, and numerals (`١٥` → `15`) before embedding with local `intfloat/multilingual-e5-small` into persistent ChromaDB.
 3. **Retrieve & gate (`POST /api/v1/query`):** Your question is normalized for vector search and matched by cosine similarity. If no chunks pass `MIN_RELEVANCE_SCORE` (`0.72` by default), the service abstains immediately without calling the LLM.
-4. **Grounded answer with citations:** Qualifying raw display chunks are wrapped in XML prompt-injection boundaries (`<untrusted_context>`) and sent to Google Gemini (`gemini-3.5-flash-lite`) to generate a language-matched answer with inline source references and page-level snippets.
+4. **Grounded answer, verification & citations:** Qualifying raw display chunks are wrapped in XML prompt-injection boundaries (`<untrusted_context>`) and sent to Google Gemini (`gemini-3.5-flash-lite`). For multi-figure or conditional queries, a general post-generation answer verifier extracts `(condition, value, citation)` tuples, matches conditions deterministically, constrains generation, and triggers at most one corrective regeneration (or a safe fallback preserving source excerpts) if any number or condition mismatches.
 
 ---
 
@@ -134,9 +134,11 @@ Upload one or more of them in the web UI at http://localhost:8000/ and try askin
 
 ## Key Features
 
-- **Dual-Track Bilingual Normalization (Arabic RTL + English LTR):**
-  - **Display track (`normalize_display_text`):** Extracts text with PyMuPDF (`sort=False`) to preserve Arabic right-to-left word order, expands Arabic/Latin presentation-form ligatures via NFKC, repairs spurious spaces introduced by NFKC decomposition of Arabic shadda ligatures (`المَادﱠةُ` → `المَادَّةُ`), strips invisible bidi/control characters (`U+061C`, zero-width marks) and unmapped glyphs (`U+FFFD`/PUA), and keeps natural Arabic orthography intact for LLM context and citations.
+- **Dual-Track Bilingual Normalization & RTL Geometry Repair (Arabic RTL + English LTR):**
+  - **Display track (`pdf_parser.py` + `normalize_display_text`):** Uses PyMuPDF `rawdict` glyph geometry (`sort=False`) to reconstruct missing inter-word spaces, fix visual-order Arabic ligatures and reversed digit runs, reorder visual-LTR runs on Arabic RTL lines (including Presentation Forms `U+FB50–U+FEFC`), repair bottom-to-top inverted RTL paragraphs from visual-order PDFs (e.g. ReportLab/`python-bidi`), expand ligatures via NFKC without splitting shadda words (`المَادﱠةُ` → `المَادَّةُ`), and strip invisible bidi/control characters (`U+061C`, zero-width marks) and unmapped glyphs (`U+FFFD`/PUA).
   - **Search track (`normalize_search_text`):** Removes Arabic diacritics (*tashkeel*) and *tatweel*, unifies Alef/Yaa/Kaf variants (including Farsi `ک`/`ی`), and converts Arabic-Indic digits (`٠–٩`, `۰–۹`) to Western digits (`0–9`) strictly for embeddings and cache keying.
+- **Document-Independent Answer Verifier (`answer_verifier.py`):** Prevents invented numbers and nearby-figure condition mixing across Arabic and English documents via structured `(condition, value, citation)` extraction with verbatim and bipartite proximity-polarity validation, deterministic multi-part condition matching (inside/outside, first-period/after, under/over, short/long), constrained generation, post-generation numeric/citation/condition checks, bounded 1-shot regeneration on mismatch, and a safe fallback that keeps source citations attached.
+- **Document Scope & Index Management:** Filter queries to a single indexed PDF (`doc_id`) or search all documents (`GET /api/v1/documents`), and remove individual indexed PDFs cleanly (`DELETE /api/v1/documents/{doc_id}`) with automatic query-cache invalidation.
 - **Broken Font / Scanned Page Detection & OCR Hook:** Flags low-text pages (`< MIN_CHARS_PER_PAGE`) and pages with high unmapped-glyph ratios (broken or missing `ToUnicode` font maps) in document warnings, and automatically delegates those pages to an optional `BaseOCRAdapter` when configured.
 - **Verifiable Page-Level Citations:** Every grounded response attaches `chunk_id`, `source_filename`, 1-based `page`, cosine similarity `score`, and a verbatim raw-display `snippet`.
 - **Safe Abstention on Low Relevance:** Queries with zero chunks passing `MIN_RELEVANCE_SCORE` return `grounded: false`, empty `citations`, and an explicit insufficient-information response in the user's language (`ar`, `en`, or `mixed`) without calling the LLM.
@@ -180,8 +182,10 @@ Upload one or more of them in the web UI at http://localhost:8000/ and try askin
 | --- | --- |
 | `GET /` | Serves the zero-build bilingual RTL/LTR web UI (`index.html`, `/static/styles.css`, `/static/app.js`, UTF-8). |
 | `GET /api/v1/health` | Returns `status: "ok"`, version, active model names, `llm_configured` boolean, and Chroma persistence path without exposing secrets. |
-| `POST /api/v1/ingest` | Enforces `application/pdf` MIME (`415`), bounded streaming upload size (`413`), and `%PDF-` magic header (`400`); sanitizes filename; deduplicates by SHA-256; parses, chunks, embeds, and persists chunks via `asyncio.to_thread`; clears the query cache on new inserts. |
-| `POST /api/v1/query` | Validates non-empty query length and `top_k` bounds (`422`), checks the bounded LRU cache, runs search-normalized E5 retrieval via `asyncio.to_thread`, abstains safely below `MIN_RELEVANCE_SCORE`, otherwise builds an XML-fenced prompt from raw `display_text` and calls Gemini (`gemini-3.5-flash-lite`). |
+| `POST /api/v1/ingest` | Enforces `application/pdf` MIME (`415`), bounded streaming upload size (`413`), and `%PDF-` magic header (`400`); sanitizes filename; deduplicates by SHA-256; parses (with RTL geometry repair), chunks, embeds, and persists chunks via `asyncio.to_thread`; clears the query cache on new inserts. |
+| `GET /api/v1/documents` | Lists currently indexed documents (`doc_id`, `filename`, `page_count`, `chunk_count`, `uploaded_at`) for UI scoping and index inspection. |
+| `DELETE /api/v1/documents/{doc_id}` | Validates `doc_id` format (`422`), deletes all ChromaDB chunks for that document (`404` if not found), clears the query cache, and returns `deleted_chunks`. |
+| `POST /api/v1/query` | Validates non-empty query length, `top_k` bounds, and optional `doc_id` filter (`422`), checks the bounded LRU cache, runs search-normalized E5 retrieval via `asyncio.to_thread`, abstains safely below `MIN_RELEVANCE_SCORE`, otherwise builds an XML-fenced prompt from raw `display_text`, runs Gemini (`gemini-3.5-flash-lite`) with post-generation numeric/condition verification, and returns grounded citations. |
 
 ---
 
@@ -191,7 +195,7 @@ Upload one or more of them in the web UI at http://localhost:8000/ and try askin
 - **Path-Traversal Filename Sanitization:** Strips POSIX/Windows path segments, control characters, and `..` sequences while preserving Arabic Unicode display filenames; PDF bytes are parsed directly in memory.
 - **Prompt-Injection Fencing:** Wraps retrieved chunks inside `<untrusted_context>` / `<document_chunk>` and separates `<user_question>`, escapes forged boundary tags in both chunks and queries, escapes XML attributes, and instructs the model to treat all retrieved passages strictly as untrusted reference data.
 - **XSS-Safe Web UI & HTTP Security Headers:** Renders all server responses, filenames, warnings, and citation snippets exclusively via `textContent` and `document.createElement` (verified by automated tests forbidding `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval(`, and `new Function`), and serves `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and strict `Content-Security-Policy` headers.
-- **Per-Client Rate Limiting:** Applies a bounded-memory sliding-window rate limiter (`RATE_LIMIT_PER_MINUTE=60` per client/endpoint, `0` disables) on `/api/v1/ingest` and `/api/v1/query`, returning HTTP `429` with `Retry-After`.
+- **Per-Client Rate Limiting:** Applies a bounded-memory sliding-window rate limiter (`RATE_LIMIT_PER_MINUTE=60` per client/endpoint, `0` disables) on `POST /api/v1/ingest`, `POST /api/v1/query`, and `DELETE /api/v1/documents/{doc_id}`, returning HTTP `429` with `Retry-After`.
 - **Secret & Error Hygiene:** Never logs or returns `GEMINI_API_KEY`, `.env` values, or raw stack traces in API responses or error logs (`gemini_api_key` is excluded from `repr(settings)`, and unexpected 500 handlers log only exception class names).
 - **Container & CI Hardening:** `Dockerfile` runs as dedicated non-root `appuser` with explicit UTF-8 locale (`PYTHONUTF8=1`, `LANG=C.UTF-8`); `docker-compose.yml` binds port `8000` to `127.0.0.1` by default; `.dockerignore` excludes `.env`, `.git`, `.venv`, and local `data/`; GitHub Actions restricts permissions to `contents: read`.
 - **Authentication & Deployment Scope:** This service has **no built-in authentication, multi-tenant isolation, or database encryption at rest**. It is designed for local loopback (`127.0.0.1`) or trusted-network deployment. If exposed to shared or production networks, place it behind an authenticated reverse proxy / API gateway (with TLS and distributed rate limiting).
@@ -326,7 +330,7 @@ All settings are typed and validated via Pydantic `BaseSettings` in `src/rag_ass
 | `MIN_RELEVANCE_SCORE` | `0.72` | Minimum cosine similarity required to answer instead of abstaining (`0.0`–`1.0`). |
 | `MAX_QUERY_LENGTH` | `2000` | Maximum permitted query length in characters (`50`–`10000`). |
 | `QUERY_CACHE_SIZE` | `128` | Max entries in the bounded LRU query cache (`0`–`4096`; `0` disables caching). |
-| `RATE_LIMIT_PER_MINUTE` | `60` | Per-client requests per minute allowed on `/api/v1/ingest` and `/api/v1/query` (`0`–`10000`; `0` disables). |
+| `RATE_LIMIT_PER_MINUTE` | `60` | Per-client requests per minute allowed on `POST /api/v1/ingest`, `POST /api/v1/query`, and `DELETE /api/v1/documents/{doc_id}` (`0`–`10000`; `0` disables). |
 
 ---
 
@@ -343,16 +347,16 @@ enterprise-doc-rag/
 ├── eval/                      # Versioned bilingual PDF evaluation corpus & dataset.json
 ├── scripts/run_eval.py        # CLI runner for offline & live RAG evaluation
 ├── src/rag_assistant/
-│   ├── api/routes/            # /api/v1/health, /api/v1/ingest, /api/v1/query
+│   ├── api/routes/            # /api/v1/health, /api/v1/ingest, /api/v1/documents, /api/v1/query
 │   ├── evaluation/            # Metrics (Hit@k, Recall@k, MRR), dataset & offline models
-│   ├── ingestion/             # PyMuPDF parser, Arabic/English normalizer, chunker
+│   ├── ingestion/             # PyMuPDF parser (RTL geometry repair), normalizer, chunker
 │   ├── schemas/               # Pydantic V2 request/response and document models
-│   ├── services/              # Embeddings, ChromaDB vector store, retrieval, RAG
+│   ├── services/              # Embeddings, ChromaDB store, retrieval, RAG, answer verifier
 │   ├── static/                # Zero-build bilingual RTL/LTR web UI
 │   ├── config.py              # Typed Pydantic settings
 │   ├── logging_config.py      # Structured console logging configuration
 │   └── main.py                # FastAPI application factory & lifespan hooks
-└── tests/                     # 95 offline unit, UI security, font, and deployment tests
+└── tests/                     # 117 offline unit, answer-verifier, UI security, font, and deployment tests
 ```
 
 ---
