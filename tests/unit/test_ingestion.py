@@ -281,3 +281,44 @@ def test_ingest_endpoint_hides_secrets_and_stack_traces_on_internal_error(
     assert secret_key not in response.text
     assert "Traceback" not in response.text
     assert "/private/path" not in response.text
+
+
+def test_ingest_endpoint_rejects_pdf_exceeding_max_pages_with_422(
+    tmp_path: Path,
+    pdf_factory: Callable[[list[str]], bytes],
+) -> None:
+    """PDFs exceeding `max_pdf_pages` must return HTTP 422 without invoking embeddings."""
+    pdf_bytes = pdf_factory(["Page 1 text", "Page 2 text", "Page 3 text"])
+    settings = _build_test_settings(tmp_path, max_pdf_pages=2)
+    embedder = FakeEmbeddingService()
+    app = create_app(settings=settings, embedding_service=embedder)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/ingest",
+            files={"file": ("too_many_pages.pdf", pdf_bytes, "application/pdf")},
+        )
+
+    assert response.status_code == 422
+    assert "maximum allowed page count" in response.json()["detail"].lower()
+    assert embedder.call_count == 0
+
+
+def test_rate_limiter_enforces_429_on_ingest_and_query_without_blocking_health(
+    tmp_path: Path,
+) -> None:
+    """Rate limiter should return 429 with Retry-After on exceeded API quota, not on /health."""
+    settings = _build_test_settings(tmp_path, rate_limit_per_minute=2)
+    app = create_app(settings=settings, embedding_service=FakeEmbeddingService())
+
+    with TestClient(app) as client:
+        r1 = client.post("/api/v1/query", json={"query": "First query"})
+        r2 = client.post("/api/v1/query", json={"query": "Second query"})
+        r3 = client.post("/api/v1/query", json={"query": "Third query"})
+        health = client.get("/api/v1/health")
+
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert r3.status_code == 429
+    assert "Retry-After" in r3.headers
+    assert health.status_code == 200

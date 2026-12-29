@@ -39,9 +39,11 @@ def test_default_top_k_cannot_exceed_max_top_k() -> None:
 
 
 def test_has_gemini_api_key_strips_whitespace() -> None:
-    """Whitespace-only API keys should count as unconfigured."""
+    """Whitespace-only API keys should count as unconfigured and never appear in repr()."""
     assert Settings(_env_file=None, gemini_api_key="   ").has_gemini_api_key is False
-    assert Settings(_env_file=None, gemini_api_key="test-key").has_gemini_api_key is True
+    configured = Settings(_env_file=None, gemini_api_key="test-secret-key-xyz")
+    assert configured.has_gemini_api_key is True
+    assert "test-secret-key-xyz" not in repr(configured)
 
 
 def test_ensure_directories_creates_storage_paths(tmp_path: Path) -> None:

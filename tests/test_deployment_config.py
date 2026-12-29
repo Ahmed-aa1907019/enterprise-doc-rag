@@ -70,7 +70,11 @@ def test_docker_compose_defines_chroma_volume_env_file_and_no_hardcoded_secrets(
     assert isinstance(services, dict) and services
 
     api_service = next(iter(services.values()))
-    assert api_service.get("ports"), "Compose service must expose an HTTP port."
+    ports = api_service.get("ports")
+    assert ports, "Compose service must expose an HTTP port."
+    assert all(str(port).startswith("127.0.0.1:") for port in ports), (
+        "Compose port mapping should bind to loopback (127.0.0.1) by default."
+    )
 
     # Loads `.env` via env_file
     env_file = api_service.get("env_file")

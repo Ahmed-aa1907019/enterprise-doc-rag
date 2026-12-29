@@ -150,3 +150,16 @@ def test_parser_extracts_eval_arabic_corpus_without_split_shadda_words() -> None
     assert "الماد ة" not in parsed.pages[0].search_text
     assert "السَّنَوِيَّةُ" in parsed.pages[1].display_text
     assert "السنوية" in parsed.pages[1].search_text
+
+
+def test_parser_rejects_excessive_page_count_and_extracted_text_bombs(
+    pdf_factory: Callable[[list[str]], bytes],
+) -> None:
+    """Parser must enforce max_pages and max_extracted_chars to prevent PDF DoS."""
+    many_pages_pdf = pdf_factory(["Page 1 text", "Page 2 text", "Page 3 text"])
+    with pytest.raises(DocumentParseError, match="maximum allowed page count"):
+        PyMuPDFParser(max_pages=2).parse(many_pages_pdf, filename="many_pages.pdf")
+
+    large_text_pdf = pdf_factory(["A" * 500, "B" * 500])
+    with pytest.raises(DocumentParseError, match="maximum extracted text limit"):
+        PyMuPDFParser(max_extracted_chars=600).parse(large_text_pdf, filename="bomb.pdf")

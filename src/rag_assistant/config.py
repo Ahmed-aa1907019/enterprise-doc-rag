@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(default="INFO")
 
     # LLM Provider
-    gemini_api_key: str | None = Field(default=None)
+    gemini_api_key: str | None = Field(default=None, repr=False)
     gemini_model: str = Field(default="gemini-2.5-flash")
     llm_temperature: float = Field(default=0.1, ge=0.0, le=2.0)
 
@@ -40,6 +40,8 @@ class Settings(BaseSettings):
 
     # PDF Ingestion & Chunking
     max_upload_mb: int = Field(default=25, ge=1, le=200)
+    max_pdf_pages: int = Field(default=200, ge=1, le=5000)
+    max_extracted_chars: int = Field(default=2_000_000, ge=10_000, le=50_000_000)
     min_chars_per_page: int = Field(default=20, ge=0, le=500)
     chunk_size: int = Field(default=800, ge=100, le=4000)
     chunk_overlap: int = Field(default=150, ge=0, le=1000)
@@ -50,6 +52,7 @@ class Settings(BaseSettings):
     min_relevance_score: float = Field(default=0.72, ge=0.0, le=1.0)
     max_query_length: int = Field(default=2000, ge=50, le=10000)
     query_cache_size: int = Field(default=128, ge=0, le=4096)
+    rate_limit_per_minute: int = Field(default=60, ge=0, le=10_000)
 
     @model_validator(mode="after")
     def validate_chunking_bounds(self) -> Settings:

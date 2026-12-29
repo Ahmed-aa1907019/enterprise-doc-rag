@@ -86,7 +86,7 @@ GEMINI_API_KEY=your-google-gemini-api-key
 
 ```bash
 uv sync
-uv run uvicorn rag_assistant.main:app --host 0.0.0.0 --port 8000 --reload
+uv run uvicorn rag_assistant.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 **Option B — Run locally with `pip`:**
@@ -95,7 +95,7 @@ uv run uvicorn rag_assistant.main:app --host 0.0.0.0 --port 8000 --reload
 python -m venv .venv
 source .venv/bin/activate  # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -e . --group dev
-uvicorn rag_assistant.main:app --host 0.0.0.0 --port 8000 --reload
+uvicorn rag_assistant.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 **Option C — Run with Docker Compose:**
@@ -187,12 +187,14 @@ Upload one or more of them in the web UI at http://localhost:8000/ and try askin
 
 ## Security
 
-- **Strict PDF Upload Validation:** Rejects non-`application/pdf` MIME types (`415`), enforces `MAX_UPLOAD_MB` via 1 MiB streaming reads before buffering full files (`413`), and verifies the `%PDF-` magic header (`400`) before invoking PyMuPDF.
+- **Strict PDF Upload Validation & Parser DoS Caps:** Rejects non-`application/pdf` MIME types (`415`), enforces `MAX_UPLOAD_MB` via 1 MiB streaming reads before buffering full files (`413`), verifies the `%PDF-` magic header (`400`), and enforces `MAX_PDF_PAGES` (`200`) and `MAX_EXTRACTED_CHARS` (`2,000,000`) inside PyMuPDF (`422`) to mitigate page-count and decompression-bomb PDFs.
 - **Path-Traversal Filename Sanitization:** Strips POSIX/Windows path segments, control characters, and `..` sequences while preserving Arabic Unicode display filenames; PDF bytes are parsed directly in memory.
 - **Prompt-Injection Fencing:** Wraps retrieved chunks inside `<untrusted_context>` / `<document_chunk>` and separates `<user_question>`, escapes forged boundary tags in both chunks and queries, escapes XML attributes, and instructs the model to treat all retrieved passages strictly as untrusted reference data.
-- **XSS-Safe Web UI:** Renders all server responses, filenames, warnings, and citation snippets exclusively via `textContent` and `document.createElement` (verified by automated tests forbidding `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval(`, and `new Function`).
-- **Secret & Error Hygiene:** Never logs or returns `GEMINI_API_KEY`, `.env` values, or raw stack traces in API responses or error logs (`ingest.py` and `query.py` log only exception class names on unexpected 500 errors).
-- **Container & CI Hardening:** `Dockerfile` runs as dedicated non-root `appuser` with explicit UTF-8 locale (`PYTHONUTF8=1`, `LANG=C.UTF-8`); `.dockerignore` excludes `.env`, `.git`, `.venv`, and local `data/`; GitHub Actions restricts permissions to `contents: read`.
+- **XSS-Safe Web UI & HTTP Security Headers:** Renders all server responses, filenames, warnings, and citation snippets exclusively via `textContent` and `document.createElement` (verified by automated tests forbidding `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval(`, and `new Function`), and serves `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and strict `Content-Security-Policy` headers.
+- **Per-Client Rate Limiting:** Applies a bounded-memory sliding-window rate limiter (`RATE_LIMIT_PER_MINUTE=60` per client/endpoint, `0` disables) on `/api/v1/ingest` and `/api/v1/query`, returning HTTP `429` with `Retry-After`.
+- **Secret & Error Hygiene:** Never logs or returns `GEMINI_API_KEY`, `.env` values, or raw stack traces in API responses or error logs (`gemini_api_key` is excluded from `repr(settings)`, and unexpected 500 handlers log only exception class names).
+- **Container & CI Hardening:** `Dockerfile` runs as dedicated non-root `appuser` with explicit UTF-8 locale (`PYTHONUTF8=1`, `LANG=C.UTF-8`); `docker-compose.yml` binds port `8000` to `127.0.0.1` by default; `.dockerignore` excludes `.env`, `.git`, `.venv`, and local `data/`; GitHub Actions restricts permissions to `contents: read`.
+- **Authentication & Deployment Scope:** This service has **no built-in authentication, multi-tenant isolation, or database encryption at rest**. It is designed for local loopback (`127.0.0.1`) or trusted-network deployment. If exposed to shared or production networks, place it behind an authenticated reverse proxy / API gateway (with TLS and distributed rate limiting).
 
 ---
 
@@ -314,6 +316,8 @@ All settings are typed and validated via Pydantic `BaseSettings` in `src/rag_ass
 | `CHROMA_PERSIST_DIR` | `data/chroma` | Persistent directory for ChromaDB vector storage. |
 | `CHROMA_COLLECTION_NAME` | `enterprise_docs` | ChromaDB collection name. |
 | `MAX_UPLOAD_MB` | `25` | Maximum accepted PDF file size in MiB (`1`–`200`). |
+| `MAX_PDF_PAGES` | `200` | Maximum permitted PDF page count (`1`–`5000`; guards against page-count DoS). |
+| `MAX_EXTRACTED_CHARS` | `2000000` | Maximum cumulative extracted text characters per PDF (`10000`–`50000000`; guards against decompression bombs). |
 | `MIN_CHARS_PER_PAGE` | `20` | Minimum extracted characters before flagging a page as low-text/scanned (`0`–`500`). |
 | `CHUNK_SIZE` | `800` | Maximum characters per chunk (`100`–`4000`). |
 | `CHUNK_OVERLAP` | `150` | Character overlap between adjacent chunks (`0`–`1000`, must be `< CHUNK_SIZE`). |
@@ -322,6 +326,7 @@ All settings are typed and validated via Pydantic `BaseSettings` in `src/rag_ass
 | `MIN_RELEVANCE_SCORE` | `0.72` | Minimum cosine similarity required to answer instead of abstaining (`0.0`–`1.0`). |
 | `MAX_QUERY_LENGTH` | `2000` | Maximum permitted query length in characters (`50`–`10000`). |
 | `QUERY_CACHE_SIZE` | `128` | Max entries in the bounded LRU query cache (`0`–`4096`; `0` disables caching). |
+| `RATE_LIMIT_PER_MINUTE` | `60` | Per-client requests per minute allowed on `/api/v1/ingest` and `/api/v1/query` (`0`–`10000`; `0` disables). |
 
 ---
 
@@ -347,7 +352,7 @@ enterprise-doc-rag/
 │   ├── config.py              # Typed Pydantic settings
 │   ├── logging_config.py      # Structured console logging configuration
 │   └── main.py                # FastAPI application factory & lifespan hooks
-└── tests/                     # 92 offline unit, UI security, font, and deployment tests
+└── tests/                     # 95 offline unit, UI security, font, and deployment tests
 ```
 
 ---

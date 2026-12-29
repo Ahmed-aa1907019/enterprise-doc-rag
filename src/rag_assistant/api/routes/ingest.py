@@ -87,11 +87,18 @@ async def ingest_document(
     except IngestionValidationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
     except DocumentParseError as exc:
-        detail = (
-            "Uploaded PDF is password-protected and cannot be indexed."
-            if "password-protected" in str(exc).lower()
-            else "Uploaded PDF could not be parsed."
-        )
+        err_lower = str(exc).lower()
+        if "password-protected" in err_lower:
+            detail = "Uploaded PDF is password-protected and cannot be indexed."
+        elif "maximum allowed page count" in err_lower:
+            detail = (
+                f"Uploaded PDF exceeds the maximum allowed page count of "
+                f"{settings.max_pdf_pages} pages."
+            )
+        elif "maximum extracted text limit" in err_lower:
+            detail = "Uploaded PDF exceeds the maximum extracted text limit."
+        else:
+            detail = "Uploaded PDF could not be parsed."
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=detail,

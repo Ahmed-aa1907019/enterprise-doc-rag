@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+import math
+import threading
+import time
+from collections import OrderedDict, deque
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request, Response, status
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from rag_assistant import __version__
@@ -26,6 +30,62 @@ from rag_assistant.services.vector_store import ChromaVectorStore
 logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+_RATE_LIMITED_PREFIXES = ("/api/v1/ingest", "/api/v1/query")
+_DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
+_UI_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self'; "
+    "img-src 'self' data:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+class _SlidingWindowRateLimiter:
+    """Thread-safe, bounded-memory per-client sliding-window rate limiter."""
+
+    def __init__(
+        self,
+        max_requests: int,
+        window_seconds: float = 60.0,
+        max_tracked_clients: int = 4096,
+    ) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self.max_tracked_clients = max_tracked_clients
+        self._hits: OrderedDict[str, deque[float]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def check(self, client_key: str) -> tuple[bool, int]:
+        """Return `(allowed, retry_after_seconds)` for `client_key`."""
+        if self.max_requests <= 0:
+            return True, 0
+
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+
+        with self._lock:
+            timestamps = self._hits.get(client_key)
+            if timestamps is None:
+                timestamps = deque()
+                self._hits[client_key] = timestamps
+            else:
+                self._hits.move_to_end(client_key)
+
+            while timestamps and timestamps[0] <= cutoff:
+                timestamps.popleft()
+
+            if len(timestamps) >= self.max_requests:
+                retry_after = max(1, math.ceil(self.window_seconds - (now - timestamps[0])))
+                return False, retry_after
+
+            timestamps.append(now)
+            while len(self._hits) > self.max_tracked_clients:
+                self._hits.popitem(last=False)
+            return True, 0
 
 
 def create_app(
@@ -95,6 +155,37 @@ def create_app(
     app.state.retrieval_service = active_retrieval_service
     app.state.llm_client = active_llm_client
     app.state.rag_service = active_rag_service
+
+    rate_limiter = _SlidingWindowRateLimiter(max_requests=active_settings.rate_limit_per_minute)
+
+    @app.middleware("http")
+    async def security_and_rate_limit_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        """Enforce per-client rate limits on expensive endpoints and set security headers."""
+        path = request.url.path
+        if active_settings.rate_limit_per_minute > 0 and path.startswith(_RATE_LIMITED_PREFIXES):
+            client_ip = request.client.host if request.client else "unknown"
+            allowed, retry_after = rate_limiter.check(f"{client_ip}:{path}")
+            if not allowed:
+                response: Response = JSONResponse(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    content={"detail": "Rate limit exceeded. Please retry later."},
+                    headers={"Retry-After": str(retry_after)},
+                )
+            else:
+                response = await call_next(request)
+        else:
+            response = await call_next(request)
+
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        if path not in _DOCS_PATHS:
+            response.headers.setdefault("Content-Security-Policy", _UI_CSP)
+        return response
+
     app.include_router(health_router, prefix="/api/v1")
     app.include_router(ingest_router, prefix="/api/v1")
     app.include_router(query_router, prefix="/api/v1")

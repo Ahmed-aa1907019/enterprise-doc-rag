@@ -85,7 +85,7 @@ def validate_pdf_payload(
             f"Uploaded file exceeds the maximum allowed size of {max_upload_mb} MB.",
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
         )
-    if not file_bytes.lstrip().startswith(_PDF_MAGIC_HEADER):
+    if not file_bytes[:1024].lstrip().startswith(_PDF_MAGIC_HEADER):
         raise IngestionValidationError(
             "Uploaded file does not have a valid PDF header.",
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -124,7 +124,12 @@ class IngestionService:
     ) -> IngestionService:
         """Build an `IngestionService` wired from typed `Settings`."""
         return cls(
-            parser=parser or PyMuPDFParser(min_chars_per_page=settings.min_chars_per_page),
+            parser=parser
+            or PyMuPDFParser(
+                min_chars_per_page=settings.min_chars_per_page,
+                max_pages=settings.max_pdf_pages,
+                max_extracted_chars=settings.max_extracted_chars,
+            ),
             chunker=chunker
             or BilingualTextChunker(
                 chunk_size=settings.chunk_size,
