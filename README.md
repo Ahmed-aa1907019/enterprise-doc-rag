@@ -25,23 +25,10 @@ Upload Arabic, English, or mixed-language PDFs through the built-in web UI or RE
 
 ## Demo
 
-> **TODO:** Record a short walkthrough and capture English (LTR) and Arabic (RTL) UI screenshots, then save them to `docs/` and uncomment the embeds below.
-
-- `TODO:` Add walkthrough recording at `docs/demo.gif`
-- `TODO:` Add English (LTR) UI screenshot at `docs/screenshot-en.png`
-- `TODO:` Add Arabic (RTL) UI screenshot at `docs/screenshot-ar.png`
-
-<!--
-TODO: Uncomment once assets exist in docs/
-
-### Walkthrough
-![Bilingual RAG Assistant Demo](docs/demo.gif)
-
 ### Bilingual Web UI (English LTR & Arabic RTL)
 | English (LTR) | العربية (RTL) |
 | --- | --- |
 | ![English LTR Interface](docs/screenshot-en.png) | ![Arabic RTL Interface](docs/screenshot-ar.png) |
--->
 
 ---
 
